@@ -8,6 +8,8 @@ def init_loss(cfg_loss: dict):
       return MSE()
     case 'cross_entropy' | 'ce':
       return CrossEntropy(label_smoothing=float(cfg_loss.get("label_smoothing", 0.0)))
+    case 'adversarial': 
+      return MSE()
     case _:
       raise Exception("Loss not implemented.")
 

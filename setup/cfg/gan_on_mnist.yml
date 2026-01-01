@@ -1,0 +1,83 @@
+name: ""                          # run name, empty = timestamp
+n_gpus: 0                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+seed: 1
+
+run: 
+  dataset: 
+    name: "mnist"
+    shape: [28, 28]                 # must match model.discriminator.dimensions[0] = 28*28 and the generator output
+    normalize:                      # identity: the generator ends in a sigmoid, so the data stays in [0, 1]
+      mean: [0.0]
+      std: [1.0]
+    augmentation:                   # online, train split only. 0 disables a step.
+      rotation: 0
+      translate: 0
+      scale: 0
+      shear: 0
+    split: [0.6, 0.2, 0.2]          # train/val/test fractions; for datasets with a published test split only the first two are used, to carve val out of train
+    train: 
+      subsample: 1.0                # float in (0, 1], fraction of the split to use
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True
+      pin_memory: True
+    val: 
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True
+      pin_memory: True
+    test: 
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True
+      pin_memory: True
+
+  epoch: 0
+  total_epochs: 10
+  n_critic: 1                     # discriminator steps per generator step
+
+  model:                            # generator maps latent dimensions[0] to data space; discriminator maps data to a logit
+    name: "gan"
+    checkpoint: ""
+    generator: 
+      dimensions: [128, 256, 784]
+      normalizations: [True, True] 
+      activations: ["relu", "sigmoid"]
+    discriminator: 
+      dimensions: [784, 256, 128, 1]
+      normalizations: [False, True, False] 
+      activations: ["relu", "relu", ""]     # last layer is linear: the discriminator outputs a logit, the trainer applies logsigmoid
+
+  loss: 
+    name: "adversarial"             # the trainer computes the minimax losses inline; this entry is not used by GANTrainer
+
+  optimizer: 
+    all:                            # one Adam over both networks; toggle_grad picks which one a step updates
+      name: "adam"                  # sgd, adam 
+      checkpoint: ""                # checkpoint path to optimizer
+      lr: 2.0e-4                    # learning rate
+      momentum: 0.0                 # momentum, only relevant for SGD
+      betas: [0.5, 0.999]           # betas, relevant only for Adam
+      weight_decay: 0.0
+
+log:
+  savedir: ""                       # dummy, will be overrided by saved/name 
+  checkpoint: 
+    every: 1
+    model: True 
+    optimizer: True
+  save_best:                        # each entry states its direction: max or min
+    - val.generator_loss: min    # links saved/<run>/best_val.generator_loss to the best epoch, which also keeps its checkpoint and figures
+  visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    sample:
+      every: 1
+  diagnose: 
+    every: 1
+    weights: True 
+    gradients: True 
+  wandb: 
+    enabled: True
+    entity: "bahngmc-duke-university" 
+    project: ""
