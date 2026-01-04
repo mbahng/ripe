@@ -4,6 +4,8 @@ from .cnn import *
 from .resnet import *
 from .vgg import *
 from .densenet import *
+from .vae import *
+from .cvae import *
 from torch.nn import Module
 from copy import deepcopy
 
@@ -50,6 +52,12 @@ def init_model(cfg_model: dict) -> Module:
       growth_rate, block_config, num_init_features = densenet_cfgs[name]
       model = DenseNet(growth_rate=growth_rate, block_config=block_config,
                        num_init_features=num_init_features, pretrained=name, **args)
+    case "vae": 
+      print("Loading Model: VAE") 
+      model = VAE(**args)
+    case "cvae": 
+      print("Loading Model: CVAE") 
+      model = CVAE(**args)
     case _: 
       raise Exception("Model not defined")
 
@@ -57,4 +65,3 @@ def init_model(cfg_model: dict) -> Module:
     model.load_state_dict(torch.load(ckpt_path, weights_only=True))
 
   return model
-

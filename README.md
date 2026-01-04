@@ -1,83 +1,68 @@
-# Supervised Classification
+# Variational Autoencoders
 
-   The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
+   A VAE and a class-conditional VAE (CVAE) on MNIST, with fully connected encoders and decoders trained on the negative ELBO.
 
-   Each figure is an animation of the `predict_batch.png` that a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). The gif is assembled afterwards from those saved frames, and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
+   Each figure is an animation of one of the four figures a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the lowest val loss (tracked by `log.save_best`, which also links `saved/<run>/best_val.average_loss` to that epoch). The gifs are assembled afterwards from those saved frames and copied into `saved/fig/` so they live in the repo; the code itself writes only the frames. The loss is the negative ELBO per sample, in nats, so lower is better. The table under each model is that run's final epoch, which can come after the best one. Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`) in Python 3.13, so a rerun varies a little, because cuDNN's kernels are not deterministic.
 
-### MLP on MNIST
-
-   ```
-   python main.py --cfg setup/cfg/mlp_mnist.yml
-   ```
-   ![image](saved/fig/mlp_mnist.gif)
-
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9680 | 0.1754 |
-   | val | 0.9807 | 0.1383 |
-   | test | 0.9830 | 0.1276 |
-
-   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 24.2 s on an RTX 5070 Ti.
-
-### CNN on CIFAR-10
+### VAE on MNIST
 
    ```
-   python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
+   python main.py --cfg setup/cfg/vae_mnist.yml
    ```
-   ![image](saved/fig/cnn_cifar10.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9968 | 0.0221 |
-   | val | 0.7126 | 1.4915 |
-   | test | 0.7111 | 1.4961 |
+   Samples from the prior (`sample_digits`):
 
-   Best val accuracy 0.7131 at epoch 15 (the run's last epoch is 19); total time 21.6 s on an RTX 5070 Ti.
+   ![image](saved/fig/vae_mnist_sample_digits.gif)
 
-### VGG-16-BN on Flowers102
+   Reconstructions of val images, originals on the left and reconstructions on the right (`reconstruct`):
 
-   ```
-   python main.py --cfg setup/cfg/vgg/vgg16_bn_flowers102.yml
-   ```
-   ![image](saved/fig/vgg16_bn_flowers102.gif)
+   ![image](saved/fig/vae_mnist_reconstruct.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 1.0000 | 0.0025 |
-   | val | 0.9020 | 0.3806 |
-   | test | 0.8875 | 0.4585 |
+   Interpolations between class centroids in latent space (`interpolate`):
 
-   Best val accuracy 0.9137 at epoch 38 (the run's last epoch is 50); total time 6 min 2 s on an RTX 5070 Ti.
+   ![image](saved/fig/vae_mnist_interpolate.gif)
 
-### ResNet-50 on CUB-200
+   Posterior means of the val set in the 2-D latent space (`visualize_latent_space`):
 
-   ```
-   python main.py --cfg setup/cfg/resnet/resnet50_cub200.yml
-   ```
-   ![image](saved/fig/resnet50_cub200.gif)
+   ![image](saved/fig/vae_mnist_visualize_latent_space.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9998 | 0.0015 |
-   | val | 0.7980 | 0.8142 |
-   | test | 0.8079 | 0.8239 |
+   | split | negative ELBO per sample |
+   |---|---|
+   | train | 109.8194 |
+   | val | 115.4589 |
+   | test | 115.7921 |
 
-   Best val accuracy 0.8043 at epoch 27 (the run's last epoch is 30); total time 6 min 8 s on an RTX 5070 Ti.
+   Lowest val loss 115.1583 at epoch 48 (the run's last epoch is 49); total time 3 min 10 s on an RTX 5070 Ti.
 
-### DenseNet-161 on Stanford Cars
+### CVAE on MNIST
 
    ```
-   python main.py --cfg setup/cfg/densenet/densenet161_cars.yml
+   python main.py --cfg setup/cfg/cvae_mnist.yml
    ```
-   ![image](saved/fig/densenet161_cars.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9992 | 0.0014 |
-   | val | 0.8828 | 0.4601 |
-   | test | 0.8663 | 0.5324 |
+   Samples from the prior (`sample_digits`):
 
-   Best val accuracy 0.8865 at epoch 24 (the run's last epoch is 40); total time 20 min 17 s on an RTX 5070 Ti.
+   ![image](saved/fig/cvae_mnist_sample_digits.gif)
+
+   Reconstructions of val images, originals on the left and reconstructions on the right (`reconstruct`):
+
+   ![image](saved/fig/cvae_mnist_reconstruct.gif)
+
+   Interpolations between class centroids in latent space (`interpolate`):
+
+   ![image](saved/fig/cvae_mnist_interpolate.gif)
+
+   Posterior means of the val set in the 2-D latent space (`visualize_latent_space`):
+
+   ![image](saved/fig/cvae_mnist_visualize_latent_space.gif)
+
+   | split | negative ELBO per sample |
+   |---|---|
+   | train | 103.9244 |
+   | val | 108.5779 |
+   | test | 108.6764 |
+
+   Lowest val loss 108.4148 at epoch 44 (the run's last epoch is 49); total time 3 min 16 s on an RTX 5070 Ti.
 
 # Setup
 
@@ -91,84 +76,98 @@
 
 ## Config
 
-   A run is described entirely by one YAML file. This is `setup/cfg/mlp_mnist.yml`:
+   A run is described entirely by one YAML file. This is `setup/cfg/vae_mnist.yml`:
    ```
-   name: ""
+   name: ""                          # run name. If empty, then uses current timestamp
    seed: 0
-   n_gpus: 1                           # 0 = cpu, 1 = cuda:0, >1 = multi-gpu
+   n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
 
    run: 
      dataset: 
-       name: "mnist"
-       shape: [28, 28]                 # must match model.dimensions[0] = 28*28
-       normalize:                      # MNIST is single-channel, so one value per key
-         mean: [0.1307]
-         std: [0.3081]
+       name: "mnist"                        # name of the dataset
+       shape: [28, 28]                 # must match model.input_shape[1:]
+       normalize:                      # identity: the decoder ends in a sigmoid and the ELBO uses BCE, so pixels must stay in [0, 1]
+         mean: [0.0]
+         std: [1.0]
        augmentation:                   # online, train split only. 0 disables a step.
-         rotation: 10                  # degrees
-         translate: 0.1                # max shift, as a fraction of width/height
-         scale: 0.1                    # zoom, +/- this fraction
-         shear: 5                      # degrees
-       split: [0.6, 0.2, 0.2]
+         rotation: 0                   # degrees
+         translate: 0                  # max shift, as a fraction of width/height
+         scale: 0                      # zoom, +/- this fraction
+         shear: 0                      # degrees
+       split: [0.6, 0.2, 0.2]          # train/val/test split. If the split is provided, then it ignores this. If there is already a train/test split, then we divide the train set into train/val split according to the ratio of the first two elements of the tuple. 
        train: 
-         subsample: 1.0
+         subsample: 1.0                # To speed up train runs for initial debugging. Either an int > 1 representing number of samples to truncate from, or float in [0, 1] representing portion of dataset to train on
          batch_size: 32
-         num_workers: 8
+         num_workers: 1
          persistent_workers: True
          pin_memory: True
        val: 
          subsample: 1.0
          batch_size: 32
-         num_workers: 8
+         num_workers: 1
          persistent_workers: True
          pin_memory: True
        test: 
          subsample: 1.0
          batch_size: 32
-         num_workers: 8
+         num_workers: 1
          persistent_workers: True
          pin_memory: True
 
      epoch: 0
-     total_epochs: 10
+     total_epochs: 50
 
-     model:
-       name: "mlp"
+     model:                              # each model has different hyperparameters, so case-by-case  
+       name: "vae"    # determines the class it will instantiate 
+       input_shape: [1, 28, 28]
+       encoder: 
+         name: 
+         dimensions: [784, 400, 200, 20, 10] 
+         activations: ["relu", "relu", "relu", ""] 
+         normalizations: [False, False, False, False]
+       decoder: 
+         name: 
+         dimensions: [10, 20, 200, 400, 784]
+         activations: ["relu", "relu", "relu", "sigmoid"]
+         normalizations: [False, False, False, False]
        checkpoint: ""
-       dimensions: [784, 512, 256, 128, 64, 10] 
-       normalizations: [True, False, True, False, True] # ambiguous whether batch or layer, but clear depending on CV or NLP
-       activations: ["relu", "leaky_relu", "relu", "relu", "relu"]
 
      loss: 
-       name: "ce"
-       label_smoothing: 0.01
+       name: "elbo"
+       # add hyperparameters here
 
      optimizer: 
        all:
-         name: "sgd"
-         checkpoint: "" 
-         lr: 1e-3
-         momentum: 0.0
-         betas: [0.9, 0.999]
+         name: "adam"                        # sgd, adam 
+         checkpoint: ""                  # checkpoint path to optimizer
+         lr: 1e-3                        # learning rate
+         momentum: 0.0                   # momentum, only relevant for SGD
+         betas: [0.9, 0.999]             # betas, relevant only for Adam
          weight_decay: 0.0
 
    log:
-     savedir: ""
+     savedir: ""                       # dummy, will be overrided by saved/name 
      checkpoint: 
-       every: 1
+       every: 5 
        model: True 
        optimizer: True
      save_best:                        # each entry states its direction: max or min
-       - val.accuracy: max
+       - val.average_loss: min
      visualize:                        # one key per figure, named after the trainer method that draws it
-       predict_batch:
+       sample_digits:
+         every: 1
+       reconstruct:
+         every: 1
+       interpolate:
+         every: 1
+       visualize_latent_space:
          every: 1
      diagnose: 
        every: 1
        weights: True 
        gradients: True 
      wandb: 
-       enabled: False 
+       enabled: False
        entity: "bahngmc-duke-university" 
        project: ""
    ```
@@ -179,45 +178,31 @@
    - `n_gpus`: `0` runs on CPU, `1` on `cuda:0`. `>1` marks the run as distributed, which `main.py` does not implement. `main.py`: `main`; `setup/cfg/__init__.py`: `Config._set_distributed_status`.
 
    **`run.dataset`**: read by `src/dataset/__init__.py`: `init_dataset`, `init_dataloader`, and the dataset's own factory (`src/dataset/mnist.py`: `mnist`).
-   - `name`: which dataset factory to call (`mnist`, `cifar10`, `bioscan1m`, …). `init_dataset`.
-   - `shape`: images are resized to this. It must match what the model expects (`model.dimensions[0]` = 28 × 28 for this MLP); nothing checks it. `mnist`.
-   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`. There are no hidden defaults. `mnist`.
-   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. The keys a dataset accepts are its own: MNIST takes `rotation` (degrees), `translate` and `scale` (fractions), `shear` (degrees). `src/dataset/mnist.py`: `augmentations`.
+   - `name`: which dataset factory to call. `init_dataset`.
+   - `shape`: images are resized to this. It must match `model.input_shape[1:]`; nothing checks it. `mnist`.
+   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`. Here they are the identity (mean 0, std 1), so pixels stay in [0, 1]; see Design Choices. `mnist`.
+   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. MNIST takes `rotation` (degrees), `translate` and `scale` (fractions), `shear` (degrees). All are off here. `src/dataset/mnist.py`: `augmentations`.
    - `split`: train/val/test fractions. MNIST has no published val split, so val is carved out of train, stratified by label. `src/dataset/split.py`: `stratified_indices`.
-   - `<split>.subsample`: fraction of that split to keep, in `(0, 1]`. An extra split a dataset returns (BIOSCAN's `push`, a second view of the train images) is subsampled like train. `init_dataset`.
+   - `<split>.subsample`: fraction of that split to keep, in `(0, 1]`. `init_dataset`.
    - `<split>.batch_size`, `<split>.num_workers`: per-split `DataLoader` settings. `init_dataloader`.
    - `<split>.pin_memory`, `<split>.persistent_workers`: per-split `DataLoader` settings. `init_dataloader`.
    - There is no shuffle key: train is always shuffled and val/test never are. `init_dataloader`.
 
    **`run.epoch`, `run.total_epochs`**
    - `epoch`: the epoch to start from; `0` for a fresh run, and set from the checkpoint on `--resume`. `setup/cfg/__init__.py`: `Config._prepare_cfg_from_checkpoint`.
-   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. `src/trainer/supervised.py`: `SupervisedTrainer.run`; `main.py`: `main`.
+   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. `src/trainer/vae.py`: `VAETrainer.run`; `main.py`: `main`.
 
    **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name`. Which trainer runs is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
-   - `name`: `mlp`, `cnn`, `resnet18`/`34`/`50`/`101`/`152` (and `resnet50[pretraining=inaturalist]`), `vgg11`/`13`/`16`/`19` with or without `_bn`, or `densenet121`/`161`/`169`/`201`.
+   - `name`: `vae` (`src/model/vae.py`: `VAE`, trained by `src/trainer/vae.py`: `VAETrainer`) or `cvae` (`src/model/cvae.py`: `CVAE`, trained by `src/trainer/cvae.py`: `CVAETrainer`).
    - `checkpoint`: path to a `model.pt` to load before training; empty for random init. `init_model`.
-   - `dimensions`: layer widths, input first and number of classes last. `src/model/mlp.py`: `MLP`.
-   - `normalizations`: one flag per layer; `True` adds a `BatchNorm1d` after that layer's `Linear`. `MLP`.
-   - `activations`: one per layer, by name (`relu`, `leaky_relu`, `""` for none, …). `MLP`; `src/utils.py`: `activation`.
-
-   The CNN (`setup/cfg/cnn/cnn_cifar10.yml`) takes these keys instead:
-   - `in_channels`, `in_size`: input channels and spatial size (3 and 32 for CIFAR-10). `in_size` is used only to measure the head's input width. `src/model/cnn.py`: `CNN.__init__`, `CNN._feature_width`.
-   - `channels`: output channels of each conv block, one entry per block; its length is the number of blocks. `CNN.__init__`.
-   - `kernel_sizes`: one per block. Padding is `kernel // 2`, so a block keeps the spatial size. `CNN.__init__`.
-   - `normalizations`: one flag per block; `True` adds a `BatchNorm2d` and drops that conv's bias. `CNN.__init__`.
-   - `activations`: one per block, by name (`relu`, `leaky_relu`, …). `CNN.__init__`; `src/utils.py`: `activation`.
-   - `pools`: one per block; a value above 1 adds a `MaxPool2d` of that size, `0` or `1` adds none. Here 32 → 16 → 8. `CNN.__init__`.
-   - `kernel_sizes`, `normalizations`, `activations` and `pools` must all have as many entries as `channels`; the constructor raises otherwise. `CNN.__init__`.
-   - `dimensions`: widths of the MLP head after the conv stack, ending with the number of classes. Hidden layers use ReLU; the last layer outputs logits. `CNN.__init__`.
-   - `dropout`: dropout probability after each hidden head layer; `0` adds none. `CNN.__init__`.
-
-   The ResNet, VGG and DenseNet trunks (`setup/cfg/{resnet,vgg,densenet}/`) take only:
-   - `num_classes`: width of the linear head on the pooled trunk features; `0` gives the bare trunk. `src/model/resnet.py`: `ResNet`; `src/model/vgg.py`: `VGG`; `src/model/densenet.py`: `DenseNet`.
-   - Every trunk starts from published pretrained weights: ImageNet for all of them, and BBN's iNaturalist 2017 checkpoint for `resnet50[pretraining=inaturalist]`. They are downloaded to `src/model/pretrained/` on first use, and loading fails if any trunk weight is missing or left over. `checkpoint` then loads a `model.pt` of your own on top. `init_model` and each trunk's constructor.
+   - `input_shape`: the shape `VAE.sample` reshapes decoder outputs to. `VAE.__init__`, `VAE.sample`.
+   - `encoder.dimensions`: input width first, latent dimension last. All but the last pair form the hidden stack; the last pair is the two heads that output the posterior mean `mu` and log-variance `logvar`. Here `784 → 400 → 200 → 20`, then `20 → 10` for each head, so the latent space is 10-dimensional. `VAE.Encoder`.
+   - `encoder.activations`, `encoder.normalizations`: one entry per hidden layer (`""` for none, `True` for a `BatchNorm1d`). The last entry belongs to the `mu`/`logvar` heads, which have neither, so it is ignored. `VAE.Encoder`; `src/utils.py`: `activation`.
+   - `decoder.dimensions`, `decoder.activations`, `decoder.normalizations`: the decoder MLP, latent dimension first and image width last; the final `sigmoid` keeps outputs in [0, 1] for the BCE term. `VAE.Decoder`.
+   - `encoder.name`, `decoder.name`: empty and **not read**.
 
    **`run.loss`**: read by `src/loss/loss.py`: `init_loss`.
-   - `name`: `ce` (cross-entropy) or `mse`. Both reduce by **sum**, so the gradient scales with `batch_size`. `CrossEntropy`, `MSE`.
-   - `label_smoothing`: passed to `F.cross_entropy`. `CrossEntropy`.
+   - `name`: `elbo`, the negative ELBO: binary cross-entropy between the reconstruction and the input plus the KL divergence from the diagonal-Gaussian posterior to the standard normal prior, both summed over the batch (Kingma and Welling, Eq. 10). It takes no other keys. `ELBO`.
 
    **`run.optimizer.all`**: one optimizer over every parameter. Read by `src/optimizer/__init__.py`: `init_optimizer`.
    - `name`: `sgd` or `adam`.
@@ -230,12 +215,18 @@
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
-   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
-   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`.
+   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric whose best epoch to keep. The direction is mandatory: a bare `val.average_loss` raises. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.average_loss -> 0048`), and that epoch gets a checkpoint and every `visualize` figure even where `checkpoint.every` or a figure's `every` would have skipped it; what was written only for being best is deleted once no `best_*` link points at it. `--resume` reads the current bests back from the links. `Logger._update_best`.
+   - `visualize.<name>.every`: draw the figure `<name>`, a trainer method that returns a matplotlib figure, every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). The VAE and CVAE trainers have four:
+     - `sample_digits`: a 5 × 10 grid of digits decoded from latent samples drawn from the prior. `VAETrainer.sample_digits`.
+     - `reconstruct`: val images next to their reconstructions. `VAETrainer.reconstruct`.
+     - `interpolate`: decodes points on the line between two digit classes' latent centroids. `VAETrainer.interpolate`.
+     - `visualize_latent_space`: a scatter of the val set's posterior means in the first two latent dimensions, coloured by digit. `VAETrainer.visualize_latent_space`.
    - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
-   - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric (e.g. `val.accuracy`) is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
+   - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below `below` at epoch `epoch`. Used by sweeps. It only suits metrics where higher is better, and this branch logs only losses, so neither config sets it. `Logger.save`.
    - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
+
+   **What `cvae_mnist.yml` changes.** `model.name: "cvae"`. Both the encoder and the decoder take `n_classes: 10` and concatenate a one-hot label to their input (`CVAE.Encoder.forward`, `CVAE.Decoder.forward`), so their first widths grow by 10: the encoder's input is `794 = 784 + 10`, and the decoder's is `20 = 10 + 10` (latent plus label). The encoder's hidden stack is otherwise the same. Everything else is identical to `vae_mnist.yml`.
 
 # Run
 
@@ -243,13 +234,13 @@
 
    ```
    # train from scratch
-   python main.py --cfg setup/cfg/mlp_mnist.yml
+   python main.py --cfg setup/cfg/vae_mnist.yml
 
    # continue a run from its newest epoch that saved both model.pt and optimizer.pt
    python main.py --cfg saved/<name>/cfg.yml --resume
 
    # print a CPU/GPU bottleneck report at the end
-   python main.py --cfg setup/cfg/mlp_mnist.yml --profile
+   python main.py --cfg setup/cfg/vae_mnist.yml --profile
    ```
    Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json` and any checkpoints and figures.
 
@@ -422,26 +413,22 @@
 
    Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms run every `log.diagnose.every` epochs, and each figure on its own `log.visualize.<name>.every`, because they are larger. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
 
-### *The head's input width is measured, not configured.*
+### *Pixels are left in [0, 1], with identity normalization.*
 
-   The CNN runs one dry forward pass of a zero tensor of shape `(1, in_channels, in_size, in_size)` through the conv stack and sizes its first head layer from the result. Editing the block list or the input size therefore cannot leave the head disagreeing with the conv stack. The probe runs in `eval()` mode so it does not fold itself into BatchNorm's running statistics.
+   Both configs set `normalize` to mean 0 and std 1. The decoder ends in a sigmoid and the reconstruction term is binary cross-entropy, which treats each pixel as a Bernoulli probability, so the inputs have to stay in [0, 1]. MNIST's usual mean/std normalization would push them outside it.
 
-### *A block keeps its spatial size; only pooling downsamples.*
+### *The loss is the negative ELBO, summed over the batch.*
 
-   Every conv uses padding `kernel // 2`, so the output has the input's height and width, and the `pools` list alone decides the downsampling. The resolution at each block can be read straight off the config (32 → 16 → 8 here).
+   `ELBO` is Kingma and Welling's Eq. 10 as written: reconstruction BCE plus the closed-form KL divergence between the diagonal-Gaussian posterior and the standard normal prior, both with `reduction='sum'`. That keeps the two terms on the same per-batch scale, but it ties the learning rate to `batch_size`, as on main.
 
-### *A conv followed by BatchNorm has no bias.*
+### *The encoder's last pair of widths are two heads, not a layer.*
 
-   BatchNorm subtracts the batch mean of each channel, so a conv bias in front of it is cancelled exactly and only adds parameters. The conv is built with `bias=not normalize`.
+   `encoder.dimensions` ends in the hidden width and the latent dimension, and that last pair becomes two parallel `Linear` layers, one for `mu` and one for `logvar`. The latent dimension is therefore read off the same list as the rest of the encoder, rather than from a separate key that could disagree with it.
 
-### *Kaiming initialization, with BatchNorm starting as the identity.*
+### *The CVAE conditions by concatenating a one-hot label.*
 
-   Convs and linear layers use Kaiming-normal initialization for the ReLU-family activations, with zero biases, and every BatchNorm starts with weight 1 and bias 0. Activations then keep roughly unit scale through the stack at the start of training.
+   `CVAE.Encoder` and `CVAE.Decoder` each concatenate `one_hot(y)` to their input, which is why their first widths include `n_classes`. It is the simplest conditioning that lets `sample_digits` pick the digit it generates.
 
-### *Every trunk exposes the same interface.*
+### *Diagnostics are four figures that show what a VAE has learned.*
 
-   `ResNet`, `VGG` and `DenseNet` all provide `backbone()` (the feature extractor, a 7 × 7 map for a 224 px input), `out_channels`, `conv_info()` and `num_layers()`, and an optional `fc` head. A model built on top of a trunk, such as a prototype layer, then works with any of them, and reads the trunk's width from `out_channels` instead of scanning for the last convolution, which is wrong for a DenseNet (its last conv emits the growth rate, 32 channels, not the block's 1024).
-
-### *Pretrained weights load strictly.*
-
-   Loading a published checkpoint fails if any trunk weight is missing or left over; only the classifier head may stay unloaded. A lenient load hides key mismatches: the iNaturalist ResNet-50 checkpoint names its weights `backbone.*`, nothing matched, and every run "pretrained" on it was in fact trained from random initialization until this check went in. That checkpoint ends `layer4` in BBN's two parallel branches; the conventional-learning branch is loaded as `layer4.2` and the re-balancing branch is dropped, as ProtoTree does.
+   A VAE has no accuracy to report, so the logger saves four figures instead: samples from the prior (`sample_digits`), reconstructions of val images (`reconstruct`), interpolations between class centroids in latent space (`interpolate`), and the posterior means of the val set (`visualize_latent_space`). Each is a trainer method returning a matplotlib figure, so the logger stays model-agnostic.
