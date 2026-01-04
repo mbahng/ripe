@@ -26,6 +26,15 @@
 
    Lowest val loss 0.1045 at epoch 10 (the run's last epoch is 49); final epoch train 0.1055, val 0.1067, test 0.1069. Total time 2 min 22 s on an RTX 5070 Ti, measured while a diffusion run was sharing the GPU.
 
+### RealNVP on moons
+
+   ```
+   python main.py --cfg setup/cfg/realnvp_moons.yml
+   ```
+   ![image](saved/fig/realnvp_moons.gif)
+
+   Lowest val loss 0.1265 at epoch 48 (the run's last epoch is 49); final epoch train 0.1286, val 0.1291, test 0.1296. Total time 37.8 s on an RTX 5070 Ti.
+
 ### NICE on MNIST
 
    ```
@@ -34,6 +43,15 @@
    ![image](saved/fig/nice_mnist.gif)
 
    Lowest val loss -40.5077 at epoch 6 (the run's last epoch is 9); final epoch train -44.6301, val -39.2063, test -39.4709. Total time 25.3 s on an RTX 5070 Ti. The samples are noise-like blobs at this budget.
+
+### RealNVP on MNIST
+
+   ```
+   python main.py --cfg setup/cfg/realnvp_mnist.yml
+   ```
+   ![image](saved/fig/realnvp_mnist.gif)
+
+   Lowest val loss -66.5222 at epoch 47 (the run's last epoch is 49); final epoch train -74.0840, val -60.4609, test -60.5098. Total time 35 min 15 s on an RTX 5070 Ti.
 
 # Setup
 
