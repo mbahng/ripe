@@ -53,6 +53,15 @@
 
    Lowest val loss -66.5222 at epoch 47 (the run's last epoch is 49); final epoch train -74.0840, val -60.4609, test -60.5098. Total time 35 min 15 s on an RTX 5070 Ti.
 
+### Glow on MNIST
+
+   ```
+   python main.py --cfg setup/cfg/glow_mnist.yml
+   ```
+   ![image](saved/fig/glow_mnist.gif)
+
+   Lowest val loss -44.9474 at epoch 9 (the run's last epoch is 9); final epoch train -39.0545, val -44.9474, test -45.0940. Total time 5 min 12 s on an RTX 5070 Ti.
+
 # Setup
 
 ## Environment

@@ -22,6 +22,7 @@ class Trainer:
     from .supervised import SupervisedTrainer 
     from .nice import NICETrainer
     from .realnvp import RealNVPTrainer
+    from .glow import GlowTrainer
     
     model_name = kwargs["model_cfg"]["name"]
 
@@ -31,6 +32,7 @@ class Trainer:
     elif model_name == "nice": return super().__new__(NICETrainer) # type: ignore
     elif model_name == "realnvp1d": return super().__new__(NICETrainer) # type: ignore
     elif model_name == "realnvp": return super().__new__(RealNVPTrainer) # type: ignore
+    elif model_name == "glow": return super().__new__(GlowTrainer) # type: ignore
     else: raise NotImplementedError
 
   def __init__(self, device, dataset_cfg, model_cfg, loss_cfg, optimizer_cfg, epoch, **kwargs):

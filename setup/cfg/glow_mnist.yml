@@ -1,0 +1,100 @@
+name: ""                          # run name. If empty, then uses current timestamp
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+seed: 0
+
+
+run: 
+  dataset: 
+    name: "mnist"                        # name of the dataset
+    shape: [28, 28]                 # must match model.input_shape[1:]
+    normalize:                      # identity, so pixels stay in [0, 1]: dequantization (x + U/256, clamped to [0, 1]) and the logit transform assume that range
+      mean: [0.0]
+      std: [1.0]
+    augmentation: {}                # online, train split only; none, since a flow models the data density itself
+    split: [0.6, 0.2, 0.2]          # train/val/test split
+    train: 
+      subsample: 1.0                
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
+      pin_memory: True
+    val: 
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
+      pin_memory: True
+    test: 
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 1
+      persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
+      pin_memory: True
+
+  epoch: 0
+  total_epochs: 10
+  dequantize: True
+
+  model:
+    name: "glow"
+    checkpoint: "" 
+    input_shape: [1, 28, 28]
+    n_scales: 2
+    flow_depth: 3
+
+    logit_transform: 
+      alpha: 0.05   # small constant to avoid log(0)
+
+    squeeze: 
+    
+    actnorm: 
+
+    invertible1x1conv: 
+
+    affine_coupling_layer2d: 
+      resnet: 
+        latent_channel: 8
+        n_blocks: 3
+        block: 
+          normalizations: [True, True]
+          activations: ["relu", "relu"]
+          channels: [8, 8, 8] 
+          kernel_sizes: [3, 3] 
+          strides: [1, 1] 
+          paddings: [1, 1] 
+          weight_norm: [True, True]
+        use_skip: True
+
+
+    factorout: 
+
+  loss: 
+    name: "ce"
+
+  optimizer: 
+    all:                            # one optimizer over every parameter
+      name: "adam"
+      checkpoint: ""                  
+      lr: 1e-4
+      weight_decay: 1e-5
+      betas: [0.9, 0.999]             # torch's Adam default, which this config used implicitly
+
+log:
+  savedir: ""                       
+  checkpoint: 
+    every: 5 
+    model: True 
+    optimizer: True
+  save_best:                        # each entry states its direction: max or min
+    - val.average_loss: min         # links saved/<run>/best_val.average_loss to the lowest-loss epoch
+  visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    sample:
+      every: 1
+  diagnose: 
+    every: 1
+    weights: True 
+    gradients: True 
+  wandb: 
+    enabled: False 
+    entity: "bahngmc-duke-university" 
+    project: ""
