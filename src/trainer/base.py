@@ -19,12 +19,14 @@ class Trainer:
   def __new__(cls, **kwargs):
     # Import inside method to avoid circular import
     from .supervised import SupervisedTrainer 
+    from .ddpm import DiffusionTrainer 
     
     model_name = kwargs["model_cfg"]["name"]
 
     # classifiers; listed by prefix so a new resnet/vgg/densenet variant needs no change here
     if model_name in ("mlp", "cnn") or model_name.startswith(("resnet", "vgg", "densenet")):
       return super().__new__(SupervisedTrainer) # type: ignore
+    elif model_name == "ddpm": return super().__new__(DiffusionTrainer) # type: ignore
     else: raise NotImplementedError
 
   def __init__(self, device, dataset_cfg, model_cfg, loss_cfg, optimizer_cfg, epoch, **kwargs):

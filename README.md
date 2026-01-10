@@ -1,83 +1,49 @@
-# Supervised Classification
+# Diffusion
 
-   The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
+   Denoising diffusion probabilistic models (Ho et al. 2020) with a UNet noise predictor, trained on MNIST, FashionMNIST, CIFAR-10, Flowers102 and CelebA.
 
-   Each figure is an animation of the `predict_batch.png` that a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). The gif is assembled afterwards from those saved frames, and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
+   Each figure is an animation of the `sample_across_time.png` grid (8 samples from the EMA model, denoised from t = 999 to 0) that a run saves into `saved/<run>/<epoch>/` (every epoch for MNIST, Fashion MNIST and CelebA, every 5 epochs and at the best epoch for CIFAR-10, every 25 epochs for Flowers102, by `log.visualize`), from the untrained epoch 0 up to the epoch with the lowest val loss (for Flowers102 and CelebA, up to the final epoch, see their teasers; tracked by `log.save_best`, which also links `saved/<run>/best_val.average_loss` to that epoch). The gif is assembled afterwards from those saved frames and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Sampling starts from fresh Gaussian noise, so a rerun shows different samples at the same quality, not the same images. The loss is the `average_loss` the trainer logs (the epoch's summed batch losses over the dataset size), so only its relative size means anything. Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti (the Flowers102 and CelebA runs were on an RTX A5000 on the Duke CS cluster), data loading, startup and the sampling grids included.
 
-### MLP on MNIST
-
-   ```
-   python main.py --cfg setup/cfg/mlp_mnist.yml
-   ```
-   ![image](saved/fig/mlp_mnist.gif)
-
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9680 | 0.1754 |
-   | val | 0.9807 | 0.1383 |
-   | test | 0.9830 | 0.1276 |
-
-   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 24.2 s on an RTX 5070 Ti.
-
-### CNN on CIFAR-10
+### MNIST
 
    ```
-   python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
+   python main.py --cfg setup/cfg/ddpm_mnist.yml
    ```
-   ![image](saved/fig/cnn_cifar10.gif)
+   ![image](saved/fig/mnist.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9968 | 0.0221 |
-   | val | 0.7126 | 1.4915 |
-   | test | 0.7111 | 1.4961 |
+   Lowest val loss 2.58e-04 at epoch 5 (the run's last epoch is 5); final epoch train 2.51e-04, val 2.58e-04, test 2.53e-04. Total time 3 min 9 s on an RTX 5070 Ti.
 
-   Best val accuracy 0.7131 at epoch 15 (the run's last epoch is 19); total time 21.6 s on an RTX 5070 Ti.
-
-### VGG-16-BN on Flowers102
+### Fashion MNIST
 
    ```
-   python main.py --cfg setup/cfg/vgg/vgg16_bn_flowers102.yml
+   python main.py --cfg setup/cfg/ddpm_fashionmnist.yml
    ```
-   ![image](saved/fig/vgg16_bn_flowers102.gif)
+   ![image](saved/fig/fashionmnist.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 1.0000 | 0.0025 |
-   | val | 0.9020 | 0.3806 |
-   | test | 0.8875 | 0.4585 |
+   Lowest val loss 4.54e-04 at epoch 4 (the run's last epoch is 4); final epoch train 4.50e-04, val 4.54e-04, test 4.57e-04. Total time 3 min 47 s on an RTX 5070 Ti.
 
-   Best val accuracy 0.9137 at epoch 38 (the run's last epoch is 50); total time 6 min 2 s on an RTX 5070 Ti.
-
-### ResNet-50 on CUB-200
+### CIFAR-10
 
    ```
-   python main.py --cfg setup/cfg/resnet/resnet50_cub200.yml
+   python main.py --cfg setup/cfg/ddpm_cifar10.yml
    ```
-   ![image](saved/fig/resnet50_cub200.gif)
+   ![image](saved/fig/cifar10.gif)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9998 | 0.0015 |
-   | val | 0.7980 | 0.8142 |
-   | test | 0.8079 | 0.8239 |
+   Lowest val loss 1.05e-04 at epoch 97 (the run's last epoch is 100); final epoch train 1.11e-04, val 1.08e-04, test 1.06e-04. Total time 59 min 19 s on an RTX 5070 Ti. The val loss is flat from about epoch 10 (1.2e-04) while the samples keep improving, so the loss does not say when to stop; 100 epochs is a time budget, not a convergence point, and the gif shows scenes that are recognisable but still blurry at 32 × 32. The grid is drawn every 5 epochs because one grid is 1000 denoising steps.
 
-   Best val accuracy 0.8043 at epoch 27 (the run's last epoch is 30); total time 6 min 8 s on an RTX 5070 Ti.
-
-### DenseNet-161 on Stanford Cars
+### Flowers102
 
    ```
-   python main.py --cfg setup/cfg/densenet/densenet161_cars.yml
+   python main.py --cfg setup/cfg/ddpm_flowers.yml
    ```
-   ![image](saved/fig/densenet161_cars.gif)
+   ![image](saved/fig/flowers.png)
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9992 | 0.0014 |
-   | val | 0.8828 | 0.4601 |
-   | test | 0.8663 | 0.5324 |
+### CelebA
 
-   Best val accuracy 0.8865 at epoch 24 (the run's last epoch is 40); total time 20 min 17 s on an RTX 5070 Ti.
+   ```
+   python main.py --cfg setup/cfg/ddpm_celeba.yml
+   ```
+   ![image](saved/fig/celeba.png)
 
 # Setup
 
@@ -91,151 +57,153 @@
 
 ## Config
 
-   A run is described entirely by one YAML file. This is `setup/cfg/mlp_mnist.yml`:
+   A run is described entirely by one YAML file. This is `setup/cfg/ddpm_mnist.yml`:
    ```
    name: ""
    seed: 0
-   n_gpus: 1                           # 0 = cpu, 1 = cuda:0, >1 = multi-gpu
+   n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
 
    run: 
      dataset: 
        name: "mnist"
-       shape: [28, 28]                 # must match model.dimensions[0] = 28*28
-       normalize:                      # MNIST is single-channel, so one value per key
-         mean: [0.1307]
-         std: [0.3081]
+       shape: [32, 32]                 # (height, width); the UNet needs it divisible by 2^(len(down_channels) - 1)
+       pad: 2                          # zero-pad 28x28 -> 32x32 (the UNet halves the size 3 times)
+       normalize:                      # (x - 0.5) / 0.5 maps [0, 1] pixels to [-1, 1], the range the DDPM noise schedule assumes
+         mean: [0.5]
+         std: [0.5]
        augmentation:                   # online, train split only. 0 disables a step.
-         rotation: 10                  # degrees
-         translate: 0.1                # max shift, as a fraction of width/height
-         scale: 0.1                    # zoom, +/- this fraction
-         shear: 5                      # degrees
-       split: [0.6, 0.2, 0.2]
+         rotation: 0
+         translate: 0
+         scale: 0
+         shear: 0
+       split: [0.8, 0.1, 0.1]
        train: 
          subsample: 1.0
-         batch_size: 32
-         num_workers: 8
+         batch_size: 128
+         num_workers: 2
          persistent_workers: True
          pin_memory: True
        val: 
          subsample: 1.0
-         batch_size: 32
-         num_workers: 8
+         batch_size: 128
+         num_workers: 2
          persistent_workers: True
          pin_memory: True
        test: 
          subsample: 1.0
-         batch_size: 32
-         num_workers: 8
+         batch_size: 128
+         num_workers: 2
          persistent_workers: True
          pin_memory: True
 
      epoch: 0
-     total_epochs: 10
+     total_epochs: 6              # epoch 0 is the untrained baseline, so this trains 5 epochs and the last epoch's sample_across_time grid is the README figure. There is no lr schedule, so this is the same trajectory as the first 5 epochs of a longer run
 
      model:
-       name: "mlp"
+       name: "ddpm"
        checkpoint: ""
-       dimensions: [784, 512, 256, 128, 64, 10] 
-       normalizations: [True, False, True, False, True] # ambiguous whether batch or layer, but clear depending on CV or NLP
-       activations: ["relu", "leaky_relu", "relu", "relu", "relu"]
+       timesteps: 1000                 # T, the number of diffusion steps
+       beta_scheduler: 
+         name: "cosine"               # linear | cosine (cosine ignores start/end)
+         start: 0.0001 
+         end: 0.02
+
+       noise_predictor: 
+         name: "unet" 
+         image_channels: 1
+         down_channels: [32, 64, 128, 256]
+         up_channels: [256, 128, 64, 32] 
+         out_dim: 1
+         time_emb_dim: 32
+         dropout: 0.1
 
      loss: 
-       name: "ce"
-       label_smoothing: 0.01
+       name: "mse"                     # recorded only: DiffusionTrainer computes the mean-reduced noise MSE inline
 
      optimizer: 
        all:
-         name: "sgd"
-         checkpoint: "" 
-         lr: 1e-3
-         momentum: 0.0
-         betas: [0.9, 0.999]
+         name: "adam"
+         checkpoint: ""
+         lr: 2.0e-4
+         momentum: 0.0                 # unused by adam
+         betas: [0.9, 0.99]
          weight_decay: 0.0
 
    log:
      savedir: ""
      checkpoint: 
-       every: 1
+       every: 10000
        model: True 
        optimizer: True
      save_best:                        # each entry states its direction: max or min
-       - val.accuracy: max
+       - val.average_loss: min
      visualize:                        # one key per figure, named after the trainer method that draws it
-       predict_batch:
+       sample_across_time:
          every: 1
      diagnose: 
        every: 1
-       weights: True 
-       gradients: True 
+       weights: False
+       gradients: False 
      wandb: 
-       enabled: False 
+       enabled: False
        entity: "bahngmc-duke-university" 
        project: ""
    ```
 
+   The other configs differ only where noted below: `ddpm_fashionmnist.yml` (FashionMNIST, same model), and `ddpm_cifar10.yml`, `ddpm_flowers.yml`, `ddpm_celeba.yml` (3-channel, a five-level UNet, a linear noise schedule).
+
    **Top level**
-   - `name`: the run directory under `saved/`. Empty means a timestamp is generated. A name that already exists is refused, so a run is never overwritten. `setup/cfg/__init__.py`: `Config.__init__`, `Config._create_name`.
+   - `name`: the run directory under `saved/`. Empty means a timestamp is generated. A name that already exists is refused, so a run is never overwritten (`ddpm_celeba.yml` sets `ddpm_celeba`, so it runs once until the old run is renamed or moved). `setup/cfg/__init__.py`: `Config.__init__`, `Config._create_name`.
    - `seed`: seeds `random`, NumPy and torch (CPU and CUDA), and is copied to `run.dataset.seed`, which seeds the stratified train/val split. `setup/cfg/__init__.py`: `Config.set_seed`.
    - `n_gpus`: `0` runs on CPU, `1` on `cuda:0`. `>1` marks the run as distributed, which `main.py` does not implement. `main.py`: `main`; `setup/cfg/__init__.py`: `Config._set_distributed_status`.
 
-   **`run.dataset`**: read by `src/dataset/__init__.py`: `init_dataset`, `init_dataloader`, and the dataset's own factory (`src/dataset/mnist.py`: `mnist`).
-   - `name`: which dataset factory to call (`mnist`, `cifar10`, `bioscan1m`, …). `init_dataset`.
-   - `shape`: images are resized to this. It must match what the model expects (`model.dimensions[0]` = 28 × 28 for this MLP); nothing checks it. `mnist`.
-   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`. There are no hidden defaults. `mnist`.
-   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. The keys a dataset accepts are its own: MNIST takes `rotation` (degrees), `translate` and `scale` (fractions), `shear` (degrees). `src/dataset/mnist.py`: `augmentations`.
-   - `split`: train/val/test fractions. MNIST has no published val split, so val is carved out of train, stratified by label. `src/dataset/split.py`: `stratified_indices`.
-   - `<split>.subsample`: fraction of that split to keep, in `(0, 1]`. An extra split a dataset returns (BIOSCAN's `push`, a second view of the train images) is subsampled like train. `init_dataset`.
-   - `<split>.batch_size`, `<split>.num_workers`: per-split `DataLoader` settings. `init_dataloader`.
+   **`run.dataset`**: read by `src/dataset/__init__.py`: `init_dataset`, `init_dataloader`, and the dataset's own factory (`src/dataset/mnist.py`: `mnist`; likewise `fashion_mnist.py`, `cifar10.py`, `flowers102.py`, `celeba.py`).
+   - `name`: which dataset factory to call (`mnist`, `fashion_mnist`, `cifar10`, `flowers102`, `celeba`). `init_dataset`.
+   - `shape`: images are resized to this, after `pad` / `center_crop`. The UNet halves it once per level, so it must divide by 2^(levels − 1); nothing checks it. 32 × 32 for MNIST, FashionMNIST and CIFAR-10, 128 × 128 for Flowers and CelebA. `mnist`.
+   - `pad` (MNIST and FashionMNIST only, optional): zero pixels added on each side before resizing; `2` takes 28 × 28 to 32 × 32 without interpolating the strokes. `src/dataset/mnist.py`: `geometry`.
+   - `center_crop` (CelebA only, optional): keep the central square of this side length before resizing; `178` keeps the face. `src/dataset/celeba.py`: `geometry`.
+   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`. Every DDPM config uses 0.5 / 0.5, which maps pixels from [0, 1] to [−1, 1]. `mnist`.
+   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. The keys a dataset accepts are its own (MNIST: `rotation`, `translate`, `scale`, `shear`; CIFAR-10 adds `hflip` and `color_jitter`; Flowers: `crop`, `hflip`, `vflip`, `rotation`, `color_jitter`). Everything is off except CIFAR-10's `hflip: 0.5`. `src/dataset/mnist.py`: `augmentations`.
+   - `split`: train/val/test fractions. MNIST has no published val split, so val is carved out of train, stratified by label. Flowers and CelebA use their published splits and ignore this. `src/dataset/split.py`: `stratified_indices`.
+   - `<split>.subsample`: fraction of that split to keep, in `(0, 1]`. `init_dataset`.
+   - `<split>.batch_size`, `<split>.num_workers`: per-split `DataLoader` settings. Batch is 128 for MNIST, FashionMNIST and CIFAR-10, 32 for Flowers and 24 for CelebA, sized to fit at 128 px. Flowers at 32 needs a 24 GB card and runs out of memory on the 16 GB RTX 5070 Ti. `init_dataloader`.
    - `<split>.pin_memory`, `<split>.persistent_workers`: per-split `DataLoader` settings. `init_dataloader`.
    - There is no shuffle key: train is always shuffled and val/test never are. `init_dataloader`.
 
    **`run.epoch`, `run.total_epochs`**
    - `epoch`: the epoch to start from; `0` for a fresh run, and set from the checkpoint on `--resume`. `setup/cfg/__init__.py`: `Config._prepare_cfg_from_checkpoint`.
-   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. `src/trainer/supervised.py`: `SupervisedTrainer.run`; `main.py`: `main`.
+   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. Each config sets it so the last epoch is the one its README figure was taken at: 6 (MNIST, figure at epoch 5), 5 (FashionMNIST, 4), 27 (CelebA, 26), 1001 (Flowers, 1000), 101 (CIFAR-10, 100, a time budget; its figure is the best epoch, 97). `src/trainer/ddpm.py`: `DiffusionTrainer.run`; `main.py`: `main`.
 
-   **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name`. Which trainer runs is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
-   - `name`: `mlp`, `cnn`, `resnet18`/`34`/`50`/`101`/`152` (and `resnet50[pretraining=inaturalist]`), `vgg11`/`13`/`16`/`19` with or without `_bn`, or `densenet121`/`161`/`169`/`201`.
+   **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name` to `src/model/ddpm.py`: `DDPM`. The trainer is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
+   - `name`: `ddpm`.
    - `checkpoint`: path to a `model.pt` to load before training; empty for random init. `init_model`.
-   - `dimensions`: layer widths, input first and number of classes last. `src/model/mlp.py`: `MLP`.
-   - `normalizations`: one flag per layer; `True` adds a `BatchNorm1d` after that layer's `Linear`. `MLP`.
-   - `activations`: one per layer, by name (`relu`, `leaky_relu`, `""` for none, …). `MLP`; `src/utils.py`: `activation`.
-
-   The CNN (`setup/cfg/cnn/cnn_cifar10.yml`) takes these keys instead:
-   - `in_channels`, `in_size`: input channels and spatial size (3 and 32 for CIFAR-10). `in_size` is used only to measure the head's input width. `src/model/cnn.py`: `CNN.__init__`, `CNN._feature_width`.
-   - `channels`: output channels of each conv block, one entry per block; its length is the number of blocks. `CNN.__init__`.
-   - `kernel_sizes`: one per block. Padding is `kernel // 2`, so a block keeps the spatial size. `CNN.__init__`.
-   - `normalizations`: one flag per block; `True` adds a `BatchNorm2d` and drops that conv's bias. `CNN.__init__`.
-   - `activations`: one per block, by name (`relu`, `leaky_relu`, …). `CNN.__init__`; `src/utils.py`: `activation`.
-   - `pools`: one per block; a value above 1 adds a `MaxPool2d` of that size, `0` or `1` adds none. Here 32 → 16 → 8. `CNN.__init__`.
-   - `kernel_sizes`, `normalizations`, `activations` and `pools` must all have as many entries as `channels`; the constructor raises otherwise. `CNN.__init__`.
-   - `dimensions`: widths of the MLP head after the conv stack, ending with the number of classes. Hidden layers use ReLU; the last layer outputs logits. `CNN.__init__`.
-   - `dropout`: dropout probability after each hidden head layer; `0` adds none. `CNN.__init__`.
-
-   The ResNet, VGG and DenseNet trunks (`setup/cfg/{resnet,vgg,densenet}/`) take only:
-   - `num_classes`: width of the linear head on the pooled trunk features; `0` gives the bare trunk. `src/model/resnet.py`: `ResNet`; `src/model/vgg.py`: `VGG`; `src/model/densenet.py`: `DenseNet`.
-   - Every trunk starts from published pretrained weights: ImageNet for all of them, and BBN's iNaturalist 2017 checkpoint for `resnet50[pretraining=inaturalist]`. They are downloaded to `src/model/pretrained/` on first use, and loading fails if any trunk weight is missing or left over. `checkpoint` then loads a `model.pt` of your own on top. `init_model` and each trunk's constructor.
+   - `timesteps`: T, the number of diffusion steps. Training draws t uniformly from `0 … T − 1`; sampling walks from `T − 1` down to 0. `DDPM.__init__`; `DiffusionTrainer._train`, `sample_across_time`.
+   - `beta_scheduler.name`: the noise schedule β₁ … β_T. `linear` spaces β evenly from `start` to `end`; `cosine` is Nichol & Dhariwal's (offset s = 0.008, β clipped to [0.0001, 0.9999]). MNIST and FashionMNIST use `cosine`; CIFAR-10, Flowers and CelebA use `linear` with `end: 0.1`. `DDPM._set_schedule`.
+   - `beta_scheduler.start`, `beta_scheduler.end`: the linear schedule's endpoints. **Ignored by `cosine`**, so they have no effect in this config. `DDPM._set_schedule`.
+   - `noise_predictor.down_channels`: the UNet's channel widths per level. The first entry is the base width and each later entry divided by it becomes that level's multiplier (`[32, 64, 128, 256]` → width 32, multipliers 2, 4, 8). Four entries for MNIST and FashionMNIST, five for the 3-channel configs. `DDPM.__init__`; `Unet`.
+   - `noise_predictor.image_channels`, `noise_predictor.out_dim`: input and output channels, 1 for grayscale and 3 for colour. `DDPM.__init__`.
+   - `noise_predictor.dropout`: dropout inside the UNet's residual blocks. `DDPM.__init__`; `ResnetBlock`.
+   - `noise_predictor.name`, `noise_predictor.up_channels`, `noise_predictor.time_emb_dim`: **not read.** The network is always `Unet`, its decoder mirrors `down_channels`, and its time embedding is 4 × the base width. `DDPM.__init__`.
 
    **`run.loss`**: read by `src/loss/loss.py`: `init_loss`.
-   - `name`: `ce` (cross-entropy) or `mse`. Both reduce by **sum**, so the gradient scales with `batch_size`. `CrossEntropy`, `MSE`.
-   - `label_smoothing`: passed to `F.cross_entropy`. `CrossEntropy`.
+   - `name`: `mse`. **It is built but never used**: `DiffusionTrainer` computes the noise-prediction loss inline as a mean-reduced `F.mse_loss`, where the configured `MSE` would reduce by sum. `DiffusionTrainer._train`.
 
    **`run.optimizer.all`**: one optimizer over every parameter. Read by `src/optimizer/__init__.py`: `init_optimizer`.
-   - `name`: `sgd` or `adam`.
-   - `lr`, `weight_decay`: cast with `float()`, so `1e-3` works even though YAML reads it as a string.
-   - `momentum`: SGD only.
-   - `betas`: Adam only.
+   - `name`: `sgd` or `adam`; every DDPM config uses `adam`.
+   - `lr`, `weight_decay`: cast with `float()`. `lr` is 2e-4 for MNIST, FashionMNIST and CIFAR-10, 1e-4 for Flowers and CelebA.
+   - `momentum`: SGD only, so **unused** here.
+   - `betas`: Adam's (β₁, β₂).
    - `checkpoint`: path to an `optimizer.pt` to restore; set automatically on `--resume`.
 
    **`log`**: read by `src/logger.py`: `Logger`.
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
-   - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
-   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
-   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`.
+   - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Every DDPM config except CIFAR-10 (`25`) sets `10000`, so apart from the best epoch that `save_best` keeps, **only epoch 0, the untrained model, is ever saved**, and `--resume` restarts from epoch 0 or the best epoch. The EMA copy used for sampling is never saved. `Logger.save`.
+   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric whose best epoch to keep. The direction is mandatory: a bare `val.average_loss` raises. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch, and that epoch gets a checkpoint and every `visualize` figure even where `checkpoint.every` or a figure's `every` would have skipped it; what was written only for being best is deleted once no `best_*` link points at it. `--resume` reads the current bests back from the links. `Logger._update_best`.
+   - `visualize.<name>.every`: draw the figure `<name>`, a trainer method that returns a matplotlib figure, every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `sample_across_time` is the README figure: 8 samples from the EMA model at 10 timesteps from t = T − 1 down to 0. One grid is `timesteps` denoising steps, so the CIFAR-10 config draws it every 5 epochs and the Flowers config every 25, instead of every one. `DiffusionTrainer.sample_across_time`, `Logger._visualize`.
    - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
-   - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
-   - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric (e.g. `val.accuracy`) is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
-   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
+   - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only; off in every DDPM config. `Logger.save`, `_histogram`.
+   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. Every DDPM config has it off; turn it on only after `wandb login`. `Logger.__init__`.
 
 # Run
 
@@ -243,15 +211,15 @@
 
    ```
    # train from scratch
-   python main.py --cfg setup/cfg/mlp_mnist.yml
+   python main.py --cfg setup/cfg/ddpm_mnist.yml
 
    # continue a run from its newest epoch that saved both model.pt and optimizer.pt
    python main.py --cfg saved/<name>/cfg.yml --resume
 
    # print a CPU/GPU bottleneck report at the end
-   python main.py --cfg setup/cfg/mlp_mnist.yml --profile
+   python main.py --cfg setup/cfg/ddpm_mnist.yml --profile
    ```
-   Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json` and any checkpoints and figures.
+   Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json`, any checkpoints, and `sample_across_time.png` on the epochs `log.visualize` asks for.
 
 ## Debugging
 
@@ -422,26 +390,18 @@
 
    Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms run every `log.diagnose.every` epochs, and each figure on its own `log.visualize.<name>.every`, because they are larger. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
 
-### *The head's input width is measured, not configured.*
+### *Samples come from an EMA copy of the model.*
 
-   The CNN runs one dry forward pass of a zero tensor of shape `(1, in_channels, in_size, in_size)` through the conv stack and sizes its first head layer from the result. Editing the block list or the input size therefore cannot leave the head disagreeing with the conv stack. The probe runs in `eval()` mode so it does not fold itself into BatchNorm's running statistics.
+   After every optimizer step the trainer updates an exponential moving average of the weights, θ_EMA ← 0.995 θ_EMA + 0.005 θ (`DiffusionTrainer.step_ema`), and `sample_across_time` denoises with that copy. Averaged weights give cleaner samples than the raw ones, which move from step to step. The loss is still computed with the raw model, so the loss curve and the figure describe different weights.
 
-### *A block keeps its spatial size; only pooling downsamples.*
+### *Images live in [−1, 1].*
 
-   Every conv uses padding `kernel // 2`, so the output has the input's height and width, and the `pools` list alone decides the downsampling. The resolution at each block can be read straight off the config (32 → 16 → 8 here).
+   Every DDPM config normalizes with mean 0.5 and std 0.5. The forward process mixes the image with unit Gaussian noise, x_t = √ᾱ_t x₀ + √(1 − ᾱ_t) ε, so the data should be zero-centred at roughly the noise's scale; the plotting helper maps samples back with (x + 1) / 2.
 
-### *A conv followed by BatchNorm has no bias.*
+### *MNIST is padded to 32 × 32, not resized.*
 
-   BatchNorm subtracts the batch mean of each channel, so a conv bias in front of it is cancelled exactly and only adds parameters. The conv is built with `bias=not normalize`.
+   The UNet halves the image once per level, so the side has to divide by a power of two. Zero-padding 28 × 28 by 2 pixels gets there without interpolating the strokes, which a resize to 32 would blur.
 
-### *Kaiming initialization, with BatchNorm starting as the identity.*
+### *Each config ends at the epoch its figure was taken at.*
 
-   Convs and linear layers use Kaiming-normal initialization for the ReLU-family activations, with zero biases, and every BatchNorm starts with weight 1 and bias 0. Activations then keep roughly unit scale through the stack at the start of training.
-
-### *Every trunk exposes the same interface.*
-
-   `ResNet`, `VGG` and `DenseNet` all provide `backbone()` (the feature extractor, a 7 × 7 map for a 224 px input), `out_channels`, `conv_info()` and `num_layers()`, and an optional `fc` head. A model built on top of a trunk, such as a prototype layer, then works with any of them, and reads the trunk's width from `out_channels` instead of scanning for the last convolution, which is wrong for a DenseNet (its last conv emits the growth rate, 32 channels, not the block's 1024).
-
-### *Pretrained weights load strictly.*
-
-   Loading a published checkpoint fails if any trunk weight is missing or left over; only the classifier head may stay unloaded. A lenient load hides key mismatches: the iNaturalist ResNet-50 checkpoint names its weights `backbone.*`, nothing matched, and every run "pretrained" on it was in fact trained from random initialization until this check went in. That checkpoint ends `layer4` in BBN's two parallel branches; the conventional-learning branch is loaded as `layer4.2` and the re-balancing branch is dropped, as ProtoTree does.
+   `total_epochs` is set so the README figure is simply the last `sample_across_time.png` the command writes. There is no learning-rate schedule, so stopping at epoch N is the same trajectory as the first N epochs of a longer run.

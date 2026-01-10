@@ -1,0 +1,89 @@
+name: "ddpm_celeba"
+seed: 0
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+
+run: 
+  dataset: 
+    name: "celeba"
+    shape: [128, 128]                 # (height, width); the UNet needs it divisible by 2^(len(down_channels) - 1)
+    center_crop: 178                # central 178x178 of the 178x218 aligned faces, then resize
+    normalize:                      # (x - 0.5) / 0.5 maps [0, 1] pixels to [-1, 1], the range the DDPM noise schedule assumes
+      mean: [0.5, 0.5, 0.5]
+      std: [0.5, 0.5, 0.5]
+    augmentation:                   # online, train split only. 0 disables a step.
+      hflip: 0
+      rotation: 0
+      translate: 0
+      color_jitter: 0
+    split: [0.8, 0.1, 0.1]  # train/val ratio for carving val out of train; CelebA ships its own split and ignores it
+    train: 
+      subsample: 1.0
+      batch_size: 24
+      num_workers: 2
+      persistent_workers: True
+      pin_memory: True
+    val: 
+      subsample: 1.0
+      batch_size: 24
+      num_workers: 2
+      persistent_workers: True
+      pin_memory: True
+    test: 
+      subsample: 1.0
+      batch_size: 24
+      num_workers: 2
+      persistent_workers: True
+      pin_memory: True
+
+  epoch: 0
+  total_epochs: 27              # epoch 0 is the untrained baseline, so this trains 26 epochs and the last epoch's sample_across_time grid is the README figure. There is no lr schedule, so this is the same trajectory as the first 26 epochs of a longer run
+
+  model:
+    name: "ddpm"
+    checkpoint: ""
+    timesteps: 1000                 # T, the number of diffusion steps
+    beta_scheduler: 
+      name: "linear"               # linear | cosine (cosine ignores start/end)
+      start: 0.0001 
+      end: 0.1  # if this is too high, it's going to be saturated.
+
+    noise_predictor: 
+      name: "unet" 
+      image_channels: 3
+      down_channels: [32, 64, 128, 256, 512]
+      up_channels: [512, 256, 128, 64, 32] 
+      out_dim: 3
+      time_emb_dim: 32
+      dropout: 0.1
+
+  loss: 
+    name: "mse"                     # recorded only: DiffusionTrainer computes the mean-reduced noise MSE inline
+
+  optimizer: 
+    all:
+      name: "adam"
+      checkpoint: ""
+      lr: 1.0e-4
+      momentum: 0.0                 # unused by adam
+      betas: [0.9, 0.99]
+      weight_decay: 0.0
+
+log:
+  savedir: ""
+  checkpoint: 
+    every: 10000
+    model: True 
+    optimizer: True
+  save_best:                        # each entry states its direction: max or min
+    - val.average_loss: min      # links saved/<run>/best_val.average_loss to the best epoch, which also keeps its checkpoint and figures
+  visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    sample_across_time:
+      every: 1
+  diagnose: 
+    every: 1
+    weights: False
+    gradients: False 
+  wandb: 
+    enabled: False
+    entity: "bahngmc-duke-university" 
+    project: ""

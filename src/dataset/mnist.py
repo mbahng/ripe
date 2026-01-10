@@ -30,14 +30,24 @@ def augmentations(augmentation: dict):
     aug.append(transforms.RandomAffine(degrees=0, shear=augmentation["shear"]))
   return aug
 
+def geometry(dataset_cfg: dict):
+  """
+  Deterministic resizing applied to every split before ``shape``'s Resize.
+  ``pad`` adds that many zero pixels on each side (e.g. 2 takes 28x28 to 32x32
+  without interpolating the strokes); absent or 0 means no padding.
+  """
+  return [transforms.Pad(dataset_cfg["pad"])] if dataset_cfg.get("pad") else []
+
 def mnist(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Callable]:
   # transform and augment
   transform = transforms.Compose([
+    *geometry(dataset_cfg),
     transforms.Resize(dataset_cfg["shape"]),
     transforms.ToTensor(),
     transforms.Normalize(dataset_cfg["normalize"]["mean"], dataset_cfg["normalize"]["std"]),
   ])
   train_transform = transforms.Compose([
+    *geometry(dataset_cfg),
     transforms.Resize(dataset_cfg["shape"]),
     *augmentations(dataset_cfg["augmentation"]),
     transforms.ToTensor(),

@@ -33,13 +33,24 @@ def augmentations(augmentation: dict):
     aug.append(transforms.ColorJitter(brightness=j, contrast=j, saturation=j, hue=min(j, 0.5) / 2))
   return aug
 
+def geometry(dataset_cfg: dict):
+  """
+  Deterministic cropping applied to every split before ``shape``'s Resize.
+  ``center_crop`` keeps the central square of that side length (178 keeps the
+  aligned face and drops the background band of the 178x218 frames); absent
+  or 0 means no crop.
+  """
+  return [transforms.CenterCrop(dataset_cfg["center_crop"])] if dataset_cfg.get("center_crop") else []
+
 def celebA(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Callable]: 
   transform = transforms.Compose([
+    *geometry(dataset_cfg),
     transforms.Resize(dataset_cfg["shape"]),
     transforms.ToTensor(),
     transforms.Normalize(dataset_cfg["normalize"]["mean"], dataset_cfg["normalize"]["std"]),
   ])
   train_transform = transforms.Compose([
+    *geometry(dataset_cfg),
     transforms.Resize(dataset_cfg["shape"]),
     *augmentations(dataset_cfg["augmentation"]),
     transforms.ToTensor(),
