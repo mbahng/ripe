@@ -4,6 +4,9 @@ from .cnn import *
 from .resnet import *
 from .vgg import *
 from .densenet import *
+from .protopnet import *
+from .prototree import *
+from .geneticcnn import *
 from torch.nn import Module
 from copy import deepcopy
 
@@ -50,6 +53,15 @@ def init_model(cfg_model: dict) -> Module:
       growth_rate, block_config, num_init_features = densenet_cfgs[name]
       model = DenseNet(growth_rate=growth_rate, block_config=block_config,
                        num_init_features=num_init_features, pretrained=name, **args)
+    case "protopnet": 
+      print("Loading Model: ProtoPNet")
+      model = ProtoPNet(**args)
+    case "geneticcnn": 
+      print("Loading Model: Genetic CNN")
+      model = GeneticCNN2D(**args)
+    case "prototree": 
+      print("Loading Model: ProtoTree")
+      model = ProtoTree(**args)
     case _: 
       raise Exception("Model not defined")
 
