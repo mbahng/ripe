@@ -33,7 +33,9 @@ parameters:
     - 3
     - 5
   run.model.depth:
-    value: 10
+    values:
+    - 10
+    - 11
   run.loss.variability:
     distribution: uniform
     min: -0.5
