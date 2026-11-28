@@ -31,7 +31,6 @@ parameters:
     values:
     - 1
     - 3
-    - 5
   run.model.depth:
     values:
     - 10
@@ -67,10 +66,6 @@ parameters:
   run.push.visualize_every:
     value: 10
   run.model.proto_channels:
-    values:
-    - 0
-    - 128
+    value: 0
   run.model.num_addon_layers:
-    values:
-    - 1
-    - 2
+    value: 1
