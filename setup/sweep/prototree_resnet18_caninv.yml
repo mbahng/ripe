@@ -10,19 +10,19 @@ parameters:
   run.optimizer.joint.addon.lr:
     distribution: log_uniform_values
     min: 5.0e-05
-    max: 0.0005
+    max: 0.0015
   run.optimizer.warm.addon.lr:
     distribution: log_uniform_values
     min: 5.0e-05
-    max: 0.0005
+    max: 0.0015
   run.optimizer.joint.prototype.lr:
     distribution: log_uniform_values
     min: 0.002
-    max: 0.05
+    max: 0.15000000000000002
   run.optimizer.joint.backbone.lr:
     distribution: log_uniform_values
     min: 3.0e-06
-    max: 3.0e-05
+    max: 9.0e-05
   run.joint_epochs:
     value: 60
   run.warm_epochs:
@@ -31,7 +31,6 @@ parameters:
     values:
     - 3
     - 5
-    - 9
   run.model.depth:
     value: 10
   run.loss.variability:
@@ -47,11 +46,11 @@ parameters:
   run.dataset.augmentation.color_jitter:
     value: 0.1
   run.push.every:
-    value: 1
+    value: 2
   run.push.visualize:
     value: true
   run.convergence.metric:
-    value: postpush_val.hard_balanced_accuracy
+    value: val.hard_balanced_accuracy
   run.convergence.min_delta:
     value: 0.002
   run.convergence.patience:
@@ -59,8 +58,12 @@ parameters:
   log.abandon.epoch:
     value: 14
   log.abandon.metric:
-    value: postpush_val.hard_balanced_accuracy
+    value: val.hard_balanced_accuracy
   log.abandon.below:
     value: 0.08
   run.push.visualize_every:
     value: 10
+  run.model.proto_channels:
+    value: 128
+  run.model.num_addon_layers:
+    value: 2
