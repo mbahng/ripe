@@ -31,27 +31,27 @@ run:
     - 0.2
     train:
       subsample: 1.0
-      batch_size: 32
+      batch_size: 128
       num_workers: 8
       pin_memory: true
       persistent_workers: true
       shuffle: true
     push:
       subsample: 1.0
-      batch_size: 32
+      batch_size: 128
       num_workers: 8
       pin_memory: true
       persistent_workers: true
       shuffle: false
     val:
       subsample: 1.0
-      batch_size: 32
+      batch_size: 128
       num_workers: 8
       persistent_workers: true
       pin_memory: true
     test:
       subsample: 1.0
-      batch_size: 32
+      batch_size: 128
       num_workers: 8
       persistent_workers: true
       pin_memory: true
@@ -60,11 +60,11 @@ run:
   joint_epochs: 60
   last_only_epochs: 0
   convergence:
-    metric: postpush_val.hard_balanced_accuracy
+    metric: val.hard_balanced_accuracy
     min_delta: 0.002
     patience: 20
   push:
-    every: 1
+    every: 2
     in_place: false
     visualize: true
     prune: false
@@ -77,8 +77,8 @@ run:
     img_size: 224
     depth: 10
     num_classes: 506
-    proto_channels: 128
-    num_addon_layers: 2
+    proto_channels: 0
+    num_addon_layers: 1
     include_sigmoid: false
     log_probabilities: false
     k_for_topk: 5
