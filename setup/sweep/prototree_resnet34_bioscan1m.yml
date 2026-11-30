@@ -61,7 +61,7 @@ parameters:
   log.abandon.metric:
     value: val.hard_balanced_accuracy
   log.abandon.below:
-    value: 0.08
+    value: 0.2
   run.push.visualize_every:
     value: 10
   run.model.proto_channels:
