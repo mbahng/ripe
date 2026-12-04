@@ -3,6 +3,9 @@ import torch.nn as nn
 import torch
 import torch.nn.functional as F
 from .resnet import ResNet, BasicBlock, Bottleneck
+from .vgg import VGG
+from .densenet import DenseNet, densenet_cfgs
+from .convnext import ConvNeXt
 from ..receptive_field import compute_proto_layer_rf_info_v2
 
 class ProtoPNet(nn.Module): 
@@ -31,9 +34,21 @@ class ProtoPNet(nn.Module):
       case "resnet152": 
         self.backbone = ResNet(block=Bottleneck, layers=[3, 8, 36, 3],
                                num_classes=0, pretrained="resnet152")
+      case "vgg11" | "vgg13" | "vgg16" | "vgg19" | \
+           "vgg11_bn" | "vgg13_bn" | "vgg16_bn" | "vgg19_bn":
+        cfg_type = {"11": "A", "13": "B", "16": "D", "19": "E"}[backbone[3:5]]
+        self.backbone = VGG(cfg_type=cfg_type, batch_norm=backbone.endswith("_bn"),
+                            num_classes=0, pretrained=backbone)
+      case "densenet121" | "densenet161" | "densenet169" | "densenet201":
+        growth_rate, block_config, num_init_features = densenet_cfgs[backbone]
+        self.backbone = DenseNet(growth_rate=growth_rate, block_config=block_config,
+                                 num_init_features=num_init_features,
+                                 num_classes=0, pretrained=backbone)
+      case "convnext_tiny" | "convnext_small" | "convnext_base":
+        self.backbone = ConvNeXt(variant=backbone, num_classes=0, pretrained=True)
       case _: 
         raise ValueError(
-          f"Backbone {backbone!r} not valid. Choose resnet18, resnet34, resnet50, resnet101 or resnet152.")
+          f"Backbone {backbone!r} not valid. Choose a resnet, vgg, densenet or convnext variant. ")
 
     if backbone_checkpoint:
       # Weights from training this backbone as a plain classifier on the same data.
@@ -55,7 +70,11 @@ class ProtoPNet(nn.Module):
       self.load_state_dict(merged, strict=True)
       print(f"Loaded {len(weights)} backbone tensors from {backbone_checkpoint}")
 
-    first_add_on_layer_in_channels = [i for i in self.backbone.modules() if isinstance(i, nn.Conv2d)][-1].out_channels
+    # The trunk reports its own width. Scanning for the last nn.Conv2d happens to
+    # work for a resnet but not for a densenet, whose final conv emits growth_rate
+    # (32) channels while the block it sits in outputs the concatenation of every
+    # layer before it (1024 for densenet121).
+    first_add_on_layer_in_channels = self.backbone.out_channels
 
     self.prototype_shape = prototype_shape 
     if self.prototype_shape[0] % num_classes != 0: 

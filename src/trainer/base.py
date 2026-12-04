@@ -118,7 +118,11 @@ class Trainer:
 
     model_name = kwargs["model_cfg"]["name"]
 
-    if model_name in ("mlp", "cnn") or model_name.startswith("resnet"):
+    # Every plain classifier trains the same way; the prototype models are the
+    # ones that need their own trainer. Listed by prefix so a new resnet/vgg/
+    # densenet/convnext variant needs no change here.
+    if model_name in ("mlp", "cnn") or model_name.startswith(
+        ("resnet", "vgg", "densenet", "convnext")):
       return super().__new__(SupervisedTrainer) # type: ignore
     elif model_name == "protopnet": 
       return super().__new__(ProtoPNetTrainer) # type: ignore

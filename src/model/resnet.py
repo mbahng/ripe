@@ -221,6 +221,11 @@ class ResNet(nn.Module):
 
     return nn.Sequential(*layers)
 
+  @property
+  def out_channels(self) -> int:
+    """Channels of the feature map backbone() produces: 512 BasicBlock, 2048 Bottleneck."""
+    return 512 * self.block.expansion
+
   def backbone(self) -> nn.Module:
     """Return the feature extractor module; outputs (B, 512, 7, 7) for (B, 3, 224, 224) input."""
     return self._backbone

@@ -2,6 +2,9 @@ import torch
 from .mlp import * 
 from .cnn import * 
 from .resnet import *
+from .vgg import *
+from .densenet import *
+from .convnext import *
 from .protopnet import *
 from .prototree import *
 from .geneticcnn import *
@@ -40,6 +43,21 @@ def init_model(cfg_model: dict) -> Module:
     case "resnet152": 
       print("Loading Model: Resnet 152") 
       model = ResNet(block=Bottleneck, layers=[3, 8, 36, 3], pretrained="resnet152", **args)
+    case "vgg13_bn" | "vgg16_bn" | "vgg19_bn" | "vgg11_bn" | \
+         "vgg11" | "vgg13" | "vgg16" | "vgg19":
+      print(f"Loading Model: {name.upper()}")
+      # cfgs A/B/D/E are vgg11/13/16/19; the _bn suffix only toggles batch norm.
+      cfg_type = {"11": "A", "13": "B", "16": "D", "19": "E"}[name[3:5]]
+      model = VGG(cfg_type=cfg_type, batch_norm=name.endswith("_bn"),
+                  pretrained=name, **args)
+    case "densenet121" | "densenet161" | "densenet169" | "densenet201":
+      print(f"Loading Model: DenseNet {name[8:]}")
+      growth_rate, block_config, num_init_features = densenet_cfgs[name]
+      model = DenseNet(growth_rate=growth_rate, block_config=block_config,
+                       num_init_features=num_init_features, pretrained=name, **args)
+    case "convnext_tiny" | "convnext_small" | "convnext_base":
+      print(f"Loading Model: ConvNeXt {name[9:]}")
+      model = ConvNeXt(variant=name, **args)
     case "protopnet": 
       print("Loading Model: ProtoPNet")
       model = ProtoPNet(**args)

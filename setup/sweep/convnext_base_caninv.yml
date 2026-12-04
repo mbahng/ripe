@@ -1,0 +1,34 @@
+name: convnext_base_caninv
+base_config: setup/cfg/convnext/convnext_base_caninv.yml
+entity: "bahngmc-duke-university"
+project: "multimodal_protopnets"
+
+method: bayes
+metric:
+  name: val.balanced_accuracy
+  goal: maximize
+
+parameters:
+  # AdamW, not SGD: ConvNeXt is a LayerNorm trunk and was pretrained with it.
+  # CrossEntropy still reduces by sum, so this range is 6.4e-6 .. 1.3e-3 under
+  # mean reduction at batch_size 64 -- the usual fine-tuning band, shifted by the
+  # batch. Do not copy the resnet range here; it is three orders of magnitude high.
+  run.optimizer.all.lr:
+    distribution: log_uniform_values
+    min: 1.0e-7
+    max: 2.0e-5
+  # momentum is deliberately absent: AdamW does not read it, so sweeping it would
+  # burn Bayes trials on a dimension that cannot change the result.
+  # AdamW's decay is decoupled -- the update is p -= lr * wd * p -- so it is not
+  # on the loss scale and needs the usual O(0.01-0.1) values, not the SGD grid.
+  run.optimizer.all.weight_decay:
+    values: [0.0, 0.01, 0.05, 0.1, 0.3]
+
+  # hflip/vflip stay fixed at 0.5: specimens are plate-mounted at arbitrary
+  # orientation, so those are label-preserving regardless of the other settings.
+  run.dataset.augmentation.crop:
+    values: [0.6, 0.8, 1.0]
+  run.dataset.augmentation.rotation:
+    values: [0, 90, 180]
+  run.dataset.augmentation.color_jitter:
+    values: [0.0, 0.1, 0.3]

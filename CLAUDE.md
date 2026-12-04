@@ -1,0 +1,223 @@
+# CLAUDE.md
+
+Operational notes for running hyperparameter sweeps on the Duke cluster. The
+mechanics of `sweep.py` itself (spec format, `--count` / `--walltime` /
+`--trialtime`, where output lands) are in `README.md` under **Hyperparameter
+Sweeps** — this file is the part that isn't in the code: how to drive the
+cluster, what each model family needs, and the mistakes that have actually cost
+runs.
+
+## The environment
+
+| | |
+|---|---|
+| ssh host | `dcc-cs-01` (lands on `compsci-login-01`) |
+| user | `mb625` |
+| repo | `~/xt/ripe` → `/usr/project/xtmp/mb625/ripe` |
+| venv | `source .venv/bin/activate` inside the repo |
+| partition | `compsci-gpu`, `--gres=gpu:a5000` |
+| wandb | entity `bahngmc-duke-university`, project `multimodal_protopnets` |
+
+`~/xt` is `xtmp`, a shared 400 TB filesystem mounted on every node. That matters
+for two reasons: all agents write into the same `saved/sweep-<id>/`, and the
+datasets live there too, so ten concurrent jobs contend on it.
+
+Datasets: `bioscan1m` (506 species) and `caninv` (494 classes). Both are
+fixed-split with train/val/test; the trainer runs one test evaluation at the end
+of training.
+
+## The launch recipe
+
+### 1. Edit, commit and push locally, pull once centrally
+
+Work on the specs and configs in the local checkout, commit, push to
+`origin/prototype`, then do **one** pull on the cluster:
+
+```
+ssh dcc-cs-01 'cd ~/xt/ripe && git fetch && git reset --hard origin/prototype'
+```
+
+Never pull from inside the tmux panes. Five concurrent pulls into the same NFS
+checkout corrupted the repo once already.
+
+### 2. One tmux session per sweep
+
+Name them so they're greppable — `pt_bio50`, `pp_can152`, `rn_bio18`:
+
+```
+tmux new-session -d -s pt_bio50
+tmux send-keys -t pt_bio50 'srun --nodes=1 --ntasks-per-node=1 --cpus-per-task=16 \
+  --mem=64G --partition=compsci-gpu --gres=gpu:a5000 --time=73:00:00 --pty zsh -i' C-m
+```
+
+- **`--mem=64G` is mandatory.** The partition default is 4.5 GB and omitting it
+  is what OOM-killed a whole batch of trials. The `sr` wrapper has no `--mem`
+  flag, which is why this uses `srun` directly.
+- **`--cpus-per-task=16`** — the dataloaders use 8+ workers.
+- **Allocate one hour more than the agent's `--walltime`** (73 h for a 72 h
+  sweep) so the agent exits cleanly rather than being reclaimed mid-trial.
+
+### 3. Wait for the allocation, *then* start the agent
+
+The allocation can pend for minutes to hours. Do not type ahead of `srun` — keys
+sent before the shell exists are swallowed. Poll for the prompt, and **clear the
+pane and its scrollback before deciding** whether the node is up:
+
+```
+tmux send-keys -t pt_bio50 'clear && tmux clear-history' C-m   # before polling
+tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | tail -5
+```
+
+Stale `srun: job ... has been allocated resources` lines left in the scrollback
+have fired launchers against sessions that were still pending. The `tr '\r'
+'\n'` is also required generally — tqdm's carriage returns otherwise collapse
+the entire pane into one unsearchable line.
+
+Once the prompt is there:
+
+```
+tmux send-keys -t pt_bio50 'cd ~/xt/ripe && source .venv/bin/activate && \
+  python sweep.py --cfg setup/sweep/prototree_resnet50_bioscan1m.yml \
+  --walltime 72 --trialtime 10' C-m
+```
+
+Each session creates its own sweep. To put several agents on *one* sweep, create
+it once with no budget flag and pass `--id <sweep id>` on every agent —
+otherwise you get N separate sweeps. (This has happened: a sweep-id scrape timed
+out, the launcher re-ran, and two `prototree_resnet50_caninv` sweeps appeared in
+the UI.)
+
+### 4. Verify, don't assume
+
+```
+squeue -u mb625                              # all jobs RUNNING, 16 CPUs / 64 G
+tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | grep -E 'Created sweep|Loading Model|Trial config'
+```
+
+After ~20 min the wandb API should show one `running` run per sweep and zero
+`crashed`/`failed`.
+
+## Per-family specifics
+
+### ResNet (`setup/sweep/resnet<N>_<dataset>.yml`)
+
+- Sweep metric: `val.balanced_accuracy`.
+- Searches `run.optimizer.all.{lr,momentum,weight_decay}` plus augmentation.
+- **`CrossEntropy` reduces by `sum`**, so the gradient scales with batch size and
+  the lr range is only valid at the config's batch size. Halve the bounds if you
+  double the batch.
+- `log.checkpoint.every: 1` — these runs are the source of the ProtoPNet and
+  ProtoTree backbones, so losing the peak epoch loses the backbone. Setting it to
+  20 on the caninv sweeps cost 0.26–0.39 accuracy points on three backbones.
+- ~1 h/trial; a 72 h sweep gets 60–80 trials.
+
+### ProtoPNet (`setup/sweep/protopnet_resnet<N>_<dataset>.yml`)
+
+- Sweep metric: `val.balanced_accuracy`.
+- Initialised from a staged resnet backbone (see **Staging backbones** below) via
+  `run.model.backbone_checkpoint`.
+- Augmentation is **pinned, not swept** — to the winning values of the backbone's
+  own run, so fine-tuning sees the input distribution the trunk was trained on.
+- `log.abandon` at epoch 8 below 0.35.
+- ~2–3 h/trial depending on prototypes per class.
+- The resnet152 sweeps abandon heavily. The cause is `joint.backbone.lr`: every
+  survivor was ≤1.33e-5, every abandoned trial 1.84e-5–4.97e-5, and r152 also
+  starts slower than r50 (median epoch-8 0.55–0.59 vs 0.76–0.80). It is the
+  search range, not a bug.
+
+### ProtoTree (`setup/sweep/prototree_resnet<N>_<dataset>.yml`)
+
+- Sweep metric: `postpush_val.hard_balanced_accuracy`; convergence and abandon
+  both key off `val.hard_balanced_accuracy`. **Always report hard-routed balanced
+  accuracy** for ProtoTree — soft numbers are not comparable and are not what the
+  model is for.
+- `k_for_topk` is the decisive knob. All thirteen early manual runs used `k=1`
+  and plateaued at 0.666; sweeping `{1, 3, 5}` is what broke past it.
+- Backbone quality dominates everything else: the same recipe scored 0.5542 on a
+  resnet18 trunk and 0.7062 on resnet50.
+- Pinned: `warm_epochs: 15`, `joint_epochs: 60`, `depth: 10`.
+- Per-dataset architecture — bioscan `proto_channels: 0` + 1 add-on layer, caninv
+  `proto_channels: 128` + 2. Do not carry a caninv tuning result over to bioscan
+  (orthogonality range, `proto_channels`, add-on layers and depth have each had
+  to be un-generalised once).
+- Batch 128 for r18/34/50, 64 for r101/152; `backbone_override.layers` is
+  `layer4.1` for r18/34 and `layer4.2` otherwise.
+- `push.every: 2` and `push.visualize_every: 10`. Pushing is evaluation-only —
+  training continues from the unpushed prototypes.
+- `log.abandon` at epoch 14 below 0.20 (raised from 0.08, which almost never
+  fired).
+- **ProtoTree is kernel-launch-bound, not compute-bound** — `tree_forward` makes
+  2047 Python module calls per batch. Raising the batch 32→128 gave 1.77× on
+  train; with `push.every: 2` bioscan went 13.4 → ~7.5 min/epoch. Budget
+  `--trialtime` from the *slowest* configuration, not the average: 9 h
+  guillotined bioscan r18 at epoch 42/75, and 12 h killed all six bioscan r152
+  trials around epoch 60/76 with no test numbers at all.
+- `F.nll_loss` reduces by **mean**, unlike the resnet CE. A larger batch does not
+  call for a smaller lr; it means fewer updates per epoch, so if anything widen
+  the range upward.
+
+## Staging backbones
+
+ProtoPNet and ProtoTree both start from a swept resnet. Copy (don't symlink —
+sweep dirs get pruned) the winning checkpoint to a stable path with provenance:
+
+```
+saved/backbones/<dataset>_<arch>/model.pt
+saved/backbones/<dataset>_<arch>/source.json   # sweep, trial, epoch, score, dataset, arch
+```
+
+Ten are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`.
+
+## Monitoring and teardown
+
+```
+squeue -u mb625                                  # what's running
+sacct -u mb625 -S now-1day --format=JobID,State,Elapsed,NodeList
+tmux capture-pane -p -t <session> | tr '\r' '\n' | tail -40
+scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
+```
+
+- **Stopping an agent** needs `C-z` then `kill -9 %1`. Plain `Ctrl-C` only kills
+  the current trial; the agent starts the next one.
+- **Closing a sweep** server-side: agents finishing does not do it. Use
+  `wandb sweep --stop <entity>/<project>/<id>`, or `--cancel` to kill active runs.
+- **Clear stale tmux sessions before a new batch.** Sessions outlive their
+  allocations and a dead one looks identical to a pending one.
+- Check disk before launching: a ProtoPNet trial with per-epoch optimizer
+  checkpoints is ~19 GB, versus ~0.3 GB without. Five sweeps of the former is
+  ~2.4 TB.
+
+## Bugs to check for, every time
+
+1. **Does every swept path actually exist in the base config?** `sweep.py` prints
+   a warning at sweep creation listing parameters that *create* a key rather than
+   override one (`report_new_keys`). Read it. `run.optimizer.lr` was written as a
+   sibling of the `all` block for 333 trials across five sweeps — wandb recorded
+   the sampled lr, the optimizer never saw it, and everything trained at the base
+   `1e-5`. Creating keys is legitimate (`log.abandon.*` does it), so the warning
+   is advisory; you have to judge each line.
+2. **Is `--trialtime` sized off the slowest config, not the mean?** Two separate
+   batches were guillotined mid-training this way.
+3. **Is the metric name right?** `Logger.save` flattens to `<split>.<name>`;
+   `metric.name` must match a flat key exactly. `log.abandon.metric` raises
+   `KeyError` listing the valid keys if it doesn't.
+4. **Coupled fields.** `run.dataset.shape` must agree with `model.in_size`;
+   `rank`/`min_samples` change the class count that `num_classes` and
+   `prototype_shape[0]` encode. Nothing validates this and the run dies partway.
+5. **Never `pkill -f <pattern>` over ssh** where the pattern can match your own
+   ssh command line — it has killed the controlling session repeatedly. Kill by
+   PID, or pick a pattern that cannot match itself.
+6. **Is one GPU running two trials?** An orphaned trial from a killed agent will
+   happily share a GPU with its replacement; the symptom is per-epoch time
+   roughly tripling (26 min/epoch on a job that should take 8).
+7. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
+   sweeps and they simply stopped reporting. Cross-check `squeue` against the
+   wandb run list, not just the UI.
+
+## Resuming
+
+`python main.py --cfg saved/<name>/cfg.yml --resume`. `Config._prepare_cfg_from_checkpoint`
+picks the newest epoch dir holding `model.pt` *and* every optimizer file the
+run's shape needs — one `optimizer.pt` for single-phase, three named files for
+ProtoPNet/ProtoTree — and raises if no epoch qualifies. It requires both
+`log.checkpoint.model` and `log.checkpoint.optimizer` to have been true.

@@ -7,6 +7,9 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from .resnet import ResNet, BasicBlock, Bottleneck
+from .vgg import VGG
+from .densenet import DenseNet, densenet_cfgs
+from .convnext import ConvNeXt
 
 
 class ProtoTree(nn.Module):
@@ -286,10 +289,22 @@ class ProtoTree(nn.Module):
       case "resnet152":
         self.backbone = ResNet(block=Bottleneck, layers=[3, 8, 36, 3],
                                num_classes=0, pretrained="resnet152")
+      case "vgg11" | "vgg13" | "vgg16" | "vgg19" | \
+           "vgg11_bn" | "vgg13_bn" | "vgg16_bn" | "vgg19_bn":
+        cfg_type = {"11": "A", "13": "B", "16": "D", "19": "E"}[backbone[3:5]]
+        self.backbone = VGG(cfg_type=cfg_type, batch_norm=backbone.endswith("_bn"),
+                            num_classes=0, pretrained=backbone)
+      case "densenet121" | "densenet161" | "densenet169" | "densenet201":
+        growth_rate, block_config, num_init_features = densenet_cfgs[backbone]
+        self.backbone = DenseNet(growth_rate=growth_rate, block_config=block_config,
+                                 num_init_features=num_init_features,
+                                 num_classes=0, pretrained=backbone)
+      case "convnext_tiny" | "convnext_small" | "convnext_base":
+        self.backbone = ConvNeXt(variant=backbone, num_classes=0, pretrained=True)
       case _:
         raise ValueError(
-          f"Backbone {backbone!r} not valid. Choose resnet18, resnet34, resnet50, "
-          "resnet50[pretraining=inaturalist], resnet101 or resnet152.")
+          f"Backbone {backbone!r} not valid. Choose a resnet, vgg, densenet or "
+          "convnext variant (incl. resnet50[pretraining=inaturalist]).")
 
     if backbone_checkpoint:
       # Weights from training this backbone as a plain classifier on the same data.
@@ -310,7 +325,8 @@ class ProtoTree(nn.Module):
       self.load_state_dict(merged, strict=True)
       print(f"Loaded {len(weights)} backbone tensors from {backbone_checkpoint}")
 
-    backbone_channels = [m for m in self.backbone.modules() if isinstance(m, nn.Conv2d)][-1].out_channels
+    # See the note in ProtoPNet.__init__: a last-Conv2d scan misreports densenet.
+    backbone_channels = self.backbone.out_channels
     # proto_channels: 0 means "keep whatever the trunk emits", matching the reference,
     # where the add-on is a width-preserving 1x1 conv unless asked otherwise.
     self.proto_channels = int(proto_channels) if proto_channels else backbone_channels

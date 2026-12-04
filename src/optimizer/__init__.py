@@ -55,6 +55,18 @@ def init_optimizer(cfg_optim: dict, model: nn.Module):
             lr=float(spec["lr"]), 
             betas=spec["betas"],
             weight_decay=float(spec["weight_decay"])) 
+      case "adamw":
+        # ConvNeXt (and any LayerNorm trunk) is pretrained with AdamW and
+        # decoupled weight decay; fine-tuning it with SGD over the resnet
+        # sweeps' lr range underfits badly. Note CrossEntropy here reduces by
+        # sum, so an lr range copied from a mean-reduced AdamW recipe has to be
+        # divided by batch_size to mean the same thing.
+        optimizer = optim.AdamW(
+            params=model.parameters(),
+            lr=float(spec["lr"]),
+            betas=spec["betas"],
+            eps=float(spec.get("eps", 1e-8)),
+            weight_decay=float(spec["weight_decay"]))
       case _: 
         raise Exception("Optimizer not defined")
 
