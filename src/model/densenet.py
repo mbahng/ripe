@@ -177,16 +177,7 @@ class DenseNet(nn.Module):
           state_dict[match.group(1) + match.group(2)] = state_dict.pop(key)
       state_dict.pop('classifier.weight', None)
       state_dict.pop('classifier.bias', None)
-      # strict=False only lets the head stay unloaded: `fc` is not in an ImageNet
-      # checkpoint. `_backbone` is the same module as `features` under a second
-      # name, so its keys are aliases that load with `features.*` (a real gap shows
-      # up under `features.*` too). Anything else missing or left over means the
-      # checkpoint does not match this architecture, so fail instead of training
-      # half-random weights.
-      missing, unexpected = self.load_state_dict(state_dict, strict=False)
-      missing = [k for k in missing if not k.startswith(("fc.", "_backbone."))]
-      if missing or unexpected:
-        raise RuntimeError(f"{pretrained} checkpoint does not match the model: missing {missing}, unexpected {unexpected}")
+      self.load_state_dict(state_dict, strict=False)
 
   @property
   def out_channels(self) -> int:

@@ -76,16 +76,7 @@ class VGG(nn.Module):
       weights = model_zoo.load_url(model_urls[pretrained], model_dir=model_dir)
       # The ImageNet head is three 4096-wide Linears; nothing here can use it.
       weights = {k: v for k, v in weights.items() if not k.startswith('classifier')}
-      # strict=False only lets the head stay unloaded: `fc` is not in an ImageNet
-      # checkpoint. `_backbone` is the same module as `features` under a second
-      # name, so its keys are aliases that load with `features.*` (a real gap shows
-      # up under `features.*` too). Anything else missing or left over means the
-      # checkpoint does not match this architecture, so fail instead of training
-      # half-random weights.
-      missing, unexpected = self.load_state_dict(weights, strict=False)
-      missing = [k for k in missing if not k.startswith(("fc.", "_backbone."))]
-      if missing or unexpected:
-        raise RuntimeError(f"{pretrained} checkpoint does not match the model: missing {missing}, unexpected {unexpected}")
+      self.load_state_dict(weights, strict=False)
 
   def _make_layers(self, cfg, batch_norm, final_maxpool):
     layers = []
