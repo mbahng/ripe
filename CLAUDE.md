@@ -73,7 +73,26 @@ have fired launchers against sessions that were still pending. The `tr '\r'
 '\n'` is also required generally — tqdm's carriage returns otherwise collapse
 the entire pane into one unsearchable line.
 
-Once the prompt is there:
+**Do not detect readiness by sniffing for a shell prompt.** The prompt here is
+an oh-my-zsh theme whose last line is `> ripe git:(prototype)` -- no `$`, no
+`#` -- so the obvious test silently never fires and every agent sits unstarted
+while the nodes burn allocation. Take readiness from Slurm instead, which cannot
+drift with the shell theme:
+
+```
+pane=$(tmux capture-pane -p -t "$s" | tr '\r' '\n')
+jobid=$(echo "$pane" | grep -oE 'srun: job [0-9]+' | head -1 | grep -oE '[0-9]+')
+state=$(squeue -j "$jobid" -h -o "%T")
+last=$(echo "$pane" | grep -v '^[[:space:]]*$' | tail -1)
+# RUNNING = the allocation exists; a trailing non-srun line = the shell is up
+[ "$state" = RUNNING ] && [[ "$last" != srun:* ]] && send_the_agent_command
+```
+
+Also note `tmux capture-pane` only returns the *visible* region, so a sweep URL
+printed minutes ago is gone. Read sweep ids off disk
+(`grep '^name:' saved/sweep-*/sweep.yml`), not off the pane.
+
+Once the allocation has landed:
 
 ```
 tmux send-keys -t pt_bio50 'cd ~/xt/ripe && source .venv/bin/activate && \
@@ -156,6 +175,41 @@ After ~20 min the wandb API should show one `running` run per sweep and zero
   call for a smaller lr; it means fewer updates per epoch, so if anything widen
   the range upward.
 
+### VGG / DenseNet / ConvNeXt (`setup/sweep/{vgg*,densenet*,convnext*}_<dataset>.yml`)
+
+Nine more classifier backbones alongside the five resnets, chosen to sit near
+resnet50's 23.5 M-parameter trunk: `vgg13_bn`/`vgg16_bn`/`vgg19_bn`,
+`densenet121`/`densenet161`/`densenet201`, `convnext_tiny`/`convnext_small`/
+`convnext_base`. Same sweep metric (`val.balanced_accuracy`), same batch 64,
+same augmentation search as the resnets, so the families compare directly.
+
+- **VGG uses the `_bn` variants.** The classifier sweep fine-tunes the whole
+  trunk at lr up to 3e-3 under sum-reduced CE; plain VGG is unstable there.
+- **ConvNeXt uses AdamW, not SGD**, with lr `1e-7 .. 2e-5` -- three orders below
+  the resnet range, because the loss reduces by sum at batch 64. Copying the
+  resnet range here will diverge. Its spec also drops `momentum` from the search
+  (AdamW never reads it) and uses decoupled-decay-scale `weight_decay`
+  (`0 .. 0.3`), not the SGD grid.
+- **Batch stays 64 for all nine** so one lr range stays meaningful. Measured
+  peak training memory: VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4,
+  densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3
+  -- all inside an A5000's 24 GB.
+- `diagnose.every` is 50, not the bioscan resnet configs' 1. Diagnostics do not
+  affect training or the sweep metric, and dumping weights/gradients/samples
+  every epoch across 18 sweeps is pure overhead.
+- **ViT is deliberately absent.** Self-attention has no honest `conv_info()` --
+  after layer 1 every token sees the whole image -- so ProtoPNet's receptive
+  field for visualization would be a fiction; its 14x14 token grid also
+  quadruples the downstream prototype cost; and torchvision has no ViT-S, so a
+  size-matched variant needs `timm`.
+
+Do not port ConvNeXt from `protopnext-image-genetic`. Its `create_convnext()`
+builds `convnext_base` whatever variant it is asked for, then loads through the
+private `_load_from_state_dict(ckpt, "", {}, True, [], [], [])` with empty
+missing/unexpected/error lists, so every key mismatch is discarded silently:
+asking it for `convnext_small` returns a base model with partly random weights
+and no complaint. `src/model/convnext.py` builds on torchvision instead.
+
 ## Staging backbones
 
 ProtoPNet and ProtoTree both start from a swept resnet. Copy (don't symlink —
@@ -210,7 +264,11 @@ scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
 6. **Is one GPU running two trials?** An orphaned trial from a killed agent will
    happily share a GPU with its replacement; the symptom is per-epoch time
    roughly tripling (26 min/epoch on a job that should take 8).
-7. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
+7. **Never size a trunk by scanning for its last `nn.Conv2d`.** Right for a
+   resnet, wrong for a densenet, whose final conv emits `growth_rate` (32)
+   channels while the block it sits in outputs the concatenation of every layer
+   before it (1024 for densenet121). Trunks expose `out_channels`; ask them.
+8. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
    sweeps and they simply stopped reporting. Cross-check `squeue` against the
    wandb run list, not just the UI.
 
