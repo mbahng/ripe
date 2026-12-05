@@ -104,16 +104,25 @@ def augmentations(augmentation: dict, shape):
 def collate(dna_length):
   """Build the collate function for a Canadian dataset of the given barcode length.
 
-    Items are ``{"img", "gen", "label"}`` dicts, which batch into
-    ``{"x": (B, 3, H, W), "gen": (B, 4, 1, dna_length), "y": (B,)}``. Barcodes
-    are stored as raw strings and one-hot encoded here, so every batch carries
-    both modalities; drop the "gen" key for image-only models. Gap characters
-    from BOLD's alignment (and any other non-ACGT base) encode as all-zero
-    columns, the same "no base called here" convention ``encode_dna`` uses.
+    Two item layouts exist, matching ``_BIOSCANDataset``:
+
+    - image mode: ``{"img", "gen", "label"}`` becomes ``{"x": (B, 3, H, W),
+      "gen": (B, 4, 1, dna_length), "y": (B,)}``. Barcodes are stored as raw
+      strings and one-hot encoded here, so every batch carries both
+      modalities; drop the "gen" key for image-only models.
+    - dna mode: ``{"x", "y"}`` is already encoded and only needs stacking.
+
+    Gap characters from BOLD's alignment (and any other non-ACGT base) encode
+    as all-zero columns, the same "no base called here" convention
+    ``encode_dna`` uses.
     """
   import torch
 
   def batched(batch):
+    first = batch[0]
+    if "img" not in first:
+      return {"x": torch.stack([item["x"] for item in batch]),
+              "y": torch.tensor([item["y"] for item in batch], dtype=torch.long)}
     return {"x": torch.stack([item["img"] for item in batch]),
             "gen": torch.stack([encode_dna(item["gen"], dna_length) for item in batch]),
             "y": torch.tensor([item["label"] for item in batch], dtype=torch.long)}
@@ -128,13 +137,14 @@ class _CanadianDataset(Dataset):
     ``gen`` is the DNA barcode string and ``label`` indexes ``classes``.
     """
 
-  def __init__(self, root, frame, classes, transform):
+  def __init__(self, root, frame, classes, transform, dna_length=None):
     self.root = Path(root)
     self.frame = frame.reset_index(drop=True)
     self.classes = classes
     self.class_to_idx = {name: i for i, name in enumerate(classes)}
     self.targets = self.frame["label"].map(self.class_to_idx).to_numpy(dtype="int64")
     self.transform = transform
+    self.dna_length = dna_length
 
   def __len__(self):
     return len(self.frame)
@@ -143,6 +153,12 @@ class _CanadianDataset(Dataset):
     from PIL import Image
 
     row = self.frame.iloc[index]
+    if self.dna_length is not None:
+      # Keys match the repo's tuple-dataset convention so the supervised trainer
+      # consumes DNA batches unmodified. The image is never opened, so this path
+      # does no disk IO beyond the frame already in memory.
+      return {"x": encode_dna(row["gen"], self.dna_length),
+              "y": int(self.targets[index])}
     path = self.root / "canadian_images" / (row["processid"] + ".jpg")
     with Image.open(path) as image:
       image = image.convert("RGB")
@@ -236,9 +252,17 @@ def canadian_invertebrates(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Calla
   if not classes:
     raise ValueError("No labeled Canadian training samples after filtering")
 
+  # modality: "image" (default) or "dna", matching bioscan1m. In dna mode items
+  # are the encoded barcode and no image is read.
+  modality = dataset_cfg.get("modality", "image")
+  if modality not in ("image", "dna"):
+    raise ValueError("modality must be 'image' or 'dna'")
+  # The length is needed in both modalities: in dna mode the dataset encodes
+  # items itself, in image mode the collate encodes the paired barcode.
   dna_length = dataset_cfg.get("dna_length", 720)
   if isinstance(dna_length, bool) or not isinstance(dna_length, int) or dna_length < 18:
     raise ValueError("dna_length must be an integer >= 18")
+  item_dna_length = dna_length if modality == "dna" else None
 
   shape = dataset_cfg["shape"]
   transform = transforms.Compose([transforms.Resize(shape), transforms.ToTensor(),
@@ -253,12 +277,15 @@ def canadian_invertebrates(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Calla
     rows = frame[frame["_partition"] == partition]
     rows = rows[rows["label"].isin(classes)]
     pipeline = train_transform if partition == "train" else transform
-    result[partition] = _CanadianDataset(destination, rows, classes, pipeline)
+    result[partition] = _CanadianDataset(destination, rows, classes, pipeline,
+                                         item_dna_length)
   # Push uses the val/test pipeline: same normalization, and crucially no augmentation,
   # since a prototype is projected onto a specific patch of a specific image and the
   # recorded boxes have to refer to it.
-  result["push"] = _CanadianDataset(destination, result["train"].frame, classes, transform)
+  result["push"] = _CanadianDataset(destination, result["train"].frame, classes,
+                                    transform, item_dna_length)
   if dataset_cfg["balance"]:
     rows = balance_samples(result["train"].frame, seed)
-    result["train"] = _CanadianDataset(destination, rows, classes, train_transform)
+    result["train"] = _CanadianDataset(destination, rows, classes, train_transform,
+                                       item_dna_length)
   return result, collate(dna_length)
