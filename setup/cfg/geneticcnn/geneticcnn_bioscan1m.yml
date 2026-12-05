@@ -1,0 +1,105 @@
+name: ""
+seed: 0
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+
+run:
+  dataset:
+    name: "bioscan1m"
+    # DNA mode: items are the one-hot barcode, not the image. bioscan1m is the
+    # only dataset that supports it -- canadian.py carries paired barcodes under
+    # "gen" for multimodal use but has no modality switch -- which is why this
+    # is a single sweep rather than one per dataset.
+    modality: "dna"
+    dna_length: 720               # must equal model.length; see the note there.
+                                  # Barcodes average 653 called bases, so the
+                                  # tail is zero padding, which encode_dna treats
+                                  # as "no base called here".
+    shape: [224, 224]             # unused in dna mode; kept so the block validates
+    min_samples: 27               # 506 species, matching the resnet/vgg/densenet
+                                  # sweeps so the modalities compare at the same
+                                  # class count
+    rank: "species"               # order | family | subfamily | genus | species
+    normalize:                    # unused in dna mode
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+    augmentation:                 # dead in dna mode: _BIOSCANDataset.__getitem__
+      crop: 0                     # returns the encoded barcode without ever
+      hflip: 0                    # applying self.transform. Left at 0 and NOT
+      vflip: 0                    # swept -- sweeping it would spend Bayes trials
+      rotation: 0                 # on dimensions that cannot change the result.
+      color_jitter: 0
+    balance: True
+    split: [0.6, 0.2, 0.2]
+    train:
+      subsample: 1.0
+      batch_size: 64
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+      shuffle: True
+    val:
+      subsample: 1.0
+      batch_size: 256
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    test:
+      subsample: 1.0
+      batch_size: 256
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+
+  epoch: 0
+  total_epochs: 100
+
+  model:
+    name: "geneticcnn"
+    checkpoint: ""
+    # GeneticCNN2D sizes its classifier as 64 * (length // 18), so length has to
+    # match dataset.dna_length exactly or fc1 is built for the wrong input.
+    # Nothing validates this, so neither is swept -- they would have to move
+    # together and a wandb sweep cannot tie two parameters.
+    length: 720
+    class_count: 506              # species with >= min_samples rows
+    include_connected_layer: True # without it the model returns a feature map,
+                                  # not class logits, and CE has nothing to score
+
+  loss:
+    name: "ce"
+    l1: 0.0
+    label_smoothing: 0.0
+
+  optimizer:
+    all:
+      name: "sgd"
+      checkpoint: ""
+      lr: 1e-4                    # CrossEntropy reduces by sum, so the gradient
+                                  # scales with batch_size: equivalent to 6.4e-3
+                                  # under mean reduction at batch_size 64. This
+                                  # trains from scratch, not from pretrained
+                                  # weights, so it wants far more than the
+                                  # fine-tuning rates the resnet configs use.
+      momentum: 0.9
+      betas: [0.9, 0.999]
+      weight_decay: 0.0
+
+log:
+  savedir: ""
+  track:
+    every: 1
+  checkpoint:
+    every: 1
+    model: True
+    optimizer: True
+  diagnose:
+    every: 50
+    save_local: True
+
+    weights: True
+    gradients: True
+    sample: True
+  wandb:
+    enabled: False
+    entity: "bahngmc-duke-university"
+    project: "ripe"

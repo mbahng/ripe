@@ -1,0 +1,33 @@
+name: geneticcnn_bioscan1m
+base_config: setup/cfg/geneticcnn/geneticcnn_bioscan1m.yml
+entity: "bahngmc-duke-university"
+project: "multimodal_protopnets"
+
+method: bayes
+metric:
+  name: val.balanced_accuracy
+  goal: maximize
+
+parameters:
+  # Measured, not derived. A ladder at momentum 0.9 over 15 epochs gave:
+  #   3e-6 -> 0.017 (too small to move)   1e-5 -> 0.982   3e-5 -> 0.985
+  #   1e-4 -> 0.987   3e-4 -> 0.988   5e-4 -> 0.988   7e-4 -> 0.987
+  #   1e-3 -> NaN (diverges)
+  # so the usable band is ~1e-5 .. 7e-4 and the ceiling here sits just inside
+  # divergence, keeping the optimum interior. High momentum lowers that edge,
+  # so a few high-lr/high-momentum trials will still NaN; at 53 s per trial
+  # that is cheaper than narrowing the range and missing the optimum.
+  # CrossEntropy reduces by sum: at batch_size 64 this is 6.4e-4 .. 6.4e-2
+  # under mean reduction. Note this model trains from scratch, so it wants far
+  # more than the resnet configs' fine-tuning rates.
+  run.optimizer.all.momentum:
+    values: [0.0, 0.5, 0.9, 0.95, 0.99]
+  run.optimizer.all.weight_decay:
+    values: [0.0, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2]
+
+  # Not swept, and why:
+  #   run.dataset.augmentation.*  -- dead in dna mode, the transform is never
+  #     applied to an encoded barcode.
+  #   run.model.length / run.dataset.dna_length -- must move together, and a
+  #     wandb sweep cannot couple two parameters. A mismatch builds fc1 for the
+  #     wrong input size and the run dies partway.
