@@ -10,13 +10,19 @@ metric:
 
 parameters:
   # AdamW, not SGD: ConvNeXt is a LayerNorm trunk and was pretrained with it.
-  # CrossEntropy still reduces by sum, so this range is 6.4e-6 .. 1.3e-3 under
-  # mean reduction at batch_size 64 -- the usual fine-tuning band, shifted by the
-  # batch. Do not copy the resnet range here; it is three orders of magnitude high.
+  #
+  # This range is measured, not derived. The first attempt used 1e-7 .. 2e-5,
+  # obtained by taking a mean-reduced fine-tuning rate and dividing by batch 64
+  # to match the sum-reduced CE. That put the optimum hard against the ceiling:
+  # convnext_small_bioscan1m peaked at lr 1.84e-5 and convnext_tiny_bioscan1m at
+  # 1.80e-5, with balanced accuracy rising monotonically the whole way up, while
+  # everything below ~1e-6 scored 0.03-0.12. The derivation was ~12x too low.
+  # The floor here drops that dead region; the ceiling clears the observed best
+  # by ~27x so the optimum is interior rather than on the boundary.
   run.optimizer.all.lr:
     distribution: log_uniform_values
-    min: 1.0e-7
-    max: 2.0e-5
+    min: 5.0e-6
+    max: 5.0e-4
   # momentum is deliberately absent: AdamW does not read it, so sweeping it would
   # burn Bayes trials on a dimension that cannot change the result.
   # AdamW's decay is decoupled -- the update is p -= lr * wd * p -- so it is not

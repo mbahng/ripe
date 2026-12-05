@@ -233,7 +233,7 @@ Ten are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`.
 squeue -u mb625                                  # what's running
 sacct -u mb625 -S now-1day --format=JobID,State,Elapsed,NodeList
 tmux capture-pane -p -t <session> | tr '\r' '\n' | tail -40
-scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
+scontrol show job <id> | tr ' ' '\n' | grep -E 'TimeLimit|EndTime'   # what's left
 ```
 
 - **Stopping an agent**: `C-z` then `kill -9 %1` stops the *agent*, but
@@ -257,6 +257,14 @@ scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
   95 s check -- but an epoch there takes ~180 s, so mid-epoch and dead are
   indistinguishable over that span. Confirm against `nvidia-smi` on the node, or
   watch for longer than one epoch.
+- **A live allocation cannot be extended.** `scontrol update JobId=<id>
+  TimeLimit=...` returns `Access/permission denied` for a normal user -- Slurm
+  only lets users *reduce* a limit, and the partition's `MaxTime=90-00:00:00` is
+  irrelevant to that. So the `--time` chosen at `srun` is final: if a sweep needs
+  restarting with more time than its allocation has left, submit a **new** job.
+  Acquire the new allocation *before* releasing the old one whenever you need at
+  least as many GPUs as you are giving back -- the a5000 pool is routinely at
+  90% utilisation (12 free of 124 on 2026-12-05).
 - **Closing a sweep** server-side: agents finishing does not do it. Use
   `wandb sweep --stop <entity>/<project>/<id>`, or `--cancel` to kill active runs.
 - **Clear stale tmux sessions before a new batch.** Sessions outlive their
