@@ -185,11 +185,16 @@ same augmentation search as the resnets, so the families compare directly.
 
 - **VGG uses the `_bn` variants.** The classifier sweep fine-tunes the whole
   trunk at lr up to 3e-3 under sum-reduced CE; plain VGG is unstable there.
-- **ConvNeXt uses AdamW, not SGD**, with lr `1e-7 .. 2e-5` -- three orders below
-  the resnet range, because the loss reduces by sum at batch 64. Copying the
-  resnet range here will diverge. Its spec also drops `momentum` from the search
+- **ConvNeXt uses AdamW, not SGD.** Its spec drops `momentum` from the search
   (AdamW never reads it) and uses decoupled-decay-scale `weight_decay`
   (`0 .. 0.3`), not the SGD grid.
+- **The first ConvNeXt lr range, `1e-7 .. 2e-5`, was too low.** It was derived,
+  not measured -- a mean-reduced fine-tuning rate divided by batch 64 -- and the
+  first sweeps put the optimum hard against the ceiling: convnext_small_bioscan1m
+  peaked at lr 1.84e-5 and convnext_tiny_bioscan1m at 1.80e-5, both against a
+  2.0e-5 bound, with accuracy rising monotonically all the way up. Derive a bound
+  if you must, but treat the first sweep as the measurement and widen it once the
+  best trials cluster at an edge.
 - **Batch stays 64 for all nine** so one lr range stays meaningful. Measured
   peak training memory: VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4,
   densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3
@@ -231,8 +236,27 @@ tmux capture-pane -p -t <session> | tr '\r' '\n' | tail -40
 scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
 ```
 
-- **Stopping an agent** needs `C-z` then `kill -9 %1`. Plain `Ctrl-C` only kills
-  the current trial; the agent starts the next one.
+- **Stopping an agent**: `C-z` then `kill -9 %1` stops the *agent*, but
+  `sweep.py` runs each trial as a `subprocess.Popen([... "main.py" ...])`, so
+  SIGKILL on the parent **orphans the trial**, which keeps training and keeps
+  its GPU memory. Kill the whole process group, and verify:
+
+  ```
+  C-z ; kill -9 -$(ps -o pgid= %1 | tr -d ' ')     # the group, not just the agent
+  srun --jobid=<id> --overlap nvidia-smi --query-compute-apps=pid,used_memory --format=csv
+  ```
+
+  This has cost real trials. Restarting the `convnext_small_caninv` agent on
+  2026-12-03 left a 12.2 GB orphan on the card; convnext_small needs 12.5 GB of
+  a 23 GB A5000, so every subsequent trial OOM-ed. It squatted for 5 h 48 m and
+  burned **131 of that sweep's 139 trials** before finishing its own 75 epochs
+  and exiting, after which trials succeeded again immediately.
+  Plain `Ctrl-C` only kills the current trial; the agent starts the next one.
+- **Do not confirm a kill from a short observation window.** The orphan above
+  looked dead because its trial directory sat at the same epoch count across a
+  95 s check -- but an epoch there takes ~180 s, so mid-epoch and dead are
+  indistinguishable over that span. Confirm against `nvidia-smi` on the node, or
+  watch for longer than one epoch.
 - **Closing a sweep** server-side: agents finishing does not do it. Use
   `wandb sweep --stop <entity>/<project>/<id>`, or `--cancel` to kill active runs.
 - **Clear stale tmux sessions before a new batch.** Sessions outlive their
@@ -263,7 +287,13 @@ scontrol update JobId=<id> TimeLimit=73:00:00    # extend a live allocation
    PID, or pick a pattern that cannot match itself.
 6. **Is one GPU running two trials?** An orphaned trial from a killed agent will
    happily share a GPU with its replacement; the symptom is per-epoch time
-   roughly tripling (26 min/epoch on a job that should take 8).
+   roughly tripling (26 min/epoch on a job that should take 8), or -- when the
+   two together exceed the card -- a run of trials dying at epoch 1 with
+   `torch.OutOfMemoryError`. The message names the other process:
+   `Process <pid> has 12.21 GiB in use ... this process has 9.82 GiB in use`.
+   Two numbers summing to the card's capacity means a squatter, not a trial that
+   is genuinely too big. See **Monitoring and teardown** for how to avoid making
+   one.
 7. **Never size a trunk by scanning for its last `nn.Conv2d`.** Right for a
    resnet, wrong for a densenet, whose final conv emits `growth_rate` (32)
    channels while the block it sits in outputs the concatenation of every layer
