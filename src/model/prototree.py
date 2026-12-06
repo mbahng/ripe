@@ -10,6 +10,7 @@ from .resnet import ResNet, BasicBlock, Bottleneck
 from .vgg import VGG
 from .densenet import DenseNet, densenet_cfgs
 from .convnext import ConvNeXt
+from .geneticcnn import GeneticCNN2D
 
 
 class ProtoTree(nn.Module):
@@ -301,6 +302,14 @@ class ProtoTree(nn.Module):
                                  num_classes=0, pretrained=backbone)
       case "convnext_tiny" | "convnext_small" | "convnext_base":
         self.backbone = ConvNeXt(variant=backbone, num_classes=0, pretrained=True)
+      case "geneticcnn":
+        # The DNA "image" is (4, 1, length), so img_size carries the barcode
+        # length here rather than a square side. The trunk emits (B, 64, 1,
+        # length // 18): 40 latent positions along the sequence at length 720,
+        # which the prototype layer treats exactly as it treats image patches,
+        # so a prototype is a sequence motif.
+        self.backbone = GeneticCNN2D(length=img_size, class_count=0,
+                                     include_connected_layer=False)
       case _:
         raise ValueError(
           f"Backbone {backbone!r} not valid. Choose a resnet, vgg, densenet or "
@@ -471,13 +480,27 @@ class ProtoTree(nn.Module):
     mixes probabilities when log_probabilities is off, and the log is taken at the end
     so the caller always has something an NLL loss can consume.
     """
+    similarity_score_to_each_prototype = self.reduce_activations(activations)
+    return self.route_similarities(similarity_score_to_each_prototype, hard_routing)
+
+  def reduce_activations(self, activations: Tensor) -> Tensor:
+    """(B, P, H, W) activations -> (B, P) one similarity per prototype.
+
+    The mean of each prototype's k strongest patches; k=1 is the plain max. Split
+    out of tree_forward so a multimodal tree can reduce each modality separately
+    and route the combination (see MultiModalProtoTree in alp.py).
+    """
     batch_size, num_prototypes = activations.shape[0], activations.shape[1]
     flat = activations.view(batch_size, num_prototypes, -1)
-
-    # One similarity per prototype: the mean of its k strongest patches. k=1 is the max.
     k = min(self.k_for_topk, flat.shape[-1])
     topk_activations, _ = torch.topk(flat, k, dim=-1)
-    similarity_score_to_each_prototype = torch.mean(topk_activations, dim=-1)  # (B, P)
+    return torch.mean(topk_activations, dim=-1)                               # (B, P)
+
+  def route_similarities(self, similarity_score_to_each_prototype: Tensor,
+                         hard_routing: bool = False) -> Tuple[Tensor, Dict]:
+    """Route per-prototype similarities through this tree's branches and leaves."""
+    batch_size = similarity_score_to_each_prototype.shape[0]
+    flat = similarity_score_to_each_prototype
 
     similarities = similarity_score_to_each_prototype
     if self.log_probabilities:

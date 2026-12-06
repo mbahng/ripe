@@ -24,6 +24,17 @@ class GeneticCNN2D(nn.Module):
     if include_connected_layer:
       self.fc1 = nn.Linear(64 * (length // 18), class_count)
 
+  @property
+  def out_channels(self) -> int:
+    """Channels of the feature map forward() returns when there is no head.
+
+    Deliberately a property and not a buffer or submodule, so adding it does not
+    change state_dict and checkpoints written before it still load. ProtoTree and
+    ProtoPNet read this to size their add-on layers; see the note in
+    ProtoPNet.__init__ on why a last-Conv2d scan is not used.
+    """
+    return 64
+
   def forward(self, x):
     x = self.pool3(F.relu(self.conv1(x)))
     x = self.pool3(F.relu(self.conv2(x)))
