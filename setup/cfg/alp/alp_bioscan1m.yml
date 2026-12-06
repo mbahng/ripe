@@ -1,49 +1,32 @@
-name: "alp_bioscan1m"
+name: alp_bioscan1m
 seed: 0
 n_gpus: 1
-
-# The two unimodal trees ALP fuses. Both must share depth and class count; the
-# modality weight is per internal node, so the node sets have to correspond.
 image_tree:
   config: saved/backbones/prototree_img_resnet34_bioscan1m/cfg.yml
   checkpoint: saved/backbones/prototree_img_resnet34_bioscan1m/model.pt
 genetic_tree:
-  config: saved/prototree_gen_bioscan1m/cfg.yml
-  checkpoint: saved/prototree_gen_bioscan1m/model.pt
-
-# null => use the genetic tree's own hard val balanced accuracy, the method's
-# natural choice: keep an image path only where it already does at least as well
-# as switching to genetic would.
+  config: saved/backbones/prototree_gen_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/prototree_gen_bioscan1m/model.pt
 modality_threshold: null
-# sigma(10) is within 5e-5 of saturation, so initialisation is effectively hard
-# while still leaving a usable gradient on the modality weights.
 tau: 10.0
-# Which split the image tree's per-leaf accuracy is measured on. val, not
-# train: the tree was fitted on train and scores 0.997 there vs 0.777 on val,
-# so a train-based threshold would mark nearly every path image-sufficient.
 init_split: val
-# Leaf accuracy is measured over this many batches; null = the whole split.
 init_batches: null
-
 epochs: 30
 weight_decay: 0.0
-
 lr:
-  backbone: 7.0e-05        # genetic trunk, matching the image tree's joint rate
-  addon: 1.6e-04
-  prototype: 2.2e-03
-  modality: 1.0e-02        # the modality weights are few and start saturated
-
+  backbone: 7.0e-05
+  addon: 0.00016
+  prototype: 0.0022
+  modality: 0.01
 loss:
   nll: 1.0
-  cluster: -0.8            # negative: the optimizer maximizes these
+  cluster: -0.8
   variability: -0.41
   orthogonality: 0.16
-  routing: 1.0             # polarization; the term is already negative
-
+  routing: 1.0
 dataset_override:
   train:
-    batch_size: 48         # two backbones in one graph; 48 keeps it inside 16GB
+    batch_size: 48
     num_workers: 8
     persistent_workers: true
     pin_memory: true
