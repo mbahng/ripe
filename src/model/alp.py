@@ -1,0 +1,254 @@
+"""ALP: Abstention Learning ProtoTree, a cost-aware multimodal ProtoTree.
+
+Each internal node holds a modality weight m_n. The similarity it routes on is a
+convex combination of the image and genetic similarities for that node:
+
+    s_n^(I+G) = sigma(m_n) * s_n^(G) + (1 - sigma(m_n)) * s_n^(I)
+
+so sigma(m_n) is the weight on the *genetic* modality. That follows the method
+description. Note ../protopnext-image-genetic uses the opposite convention --
+MultiModalRoutingDecisionLayer.get_modality_weights returns
+``img_weights = sigmoid(m)`` and weights genetic with ``1 - img_weights`` -- which
+is the same model under m -> -m but flips the sign of every initialisation and of
+any learned weight you read off. The two are not interchangeable in the
+threshold initialisation below, so the convention is stated once here and used
+consistently: more negative m means more image.
+
+Everything else follows the reference: the combination happens on the scalar
+per-node similarities rather than on features, so the two modalities keep their
+own backbones, add-on layers and prototypes and need only agree on tree depth.
+"""
+from typing import Dict, Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .prototree import ProtoTree
+
+
+class MultiModalProtoTree(nn.Module):
+  """Fuses a trained image ProtoTree and a trained genetic ProtoTree.
+
+  The image tree owns the structure that is actually routed -- its branches, its
+  out_map and its leaves -- because the leaves are initialised per path from
+  whichever modality that path ends up using. The genetic tree contributes its
+  backbone, add-on layers and prototypes, plus its leaf distributions for the
+  paths that end in a genetic node.
+  """
+
+  def __init__(self, img_tree: ProtoTree, gen_tree: ProtoTree,
+               modality_init: float = 0.0):
+    super().__init__()
+    if img_tree.tree_depth != gen_tree.tree_depth:
+      raise ValueError(
+          f"Both trees must have the same depth to fuse: image is "
+          f"{img_tree.tree_depth}, genetic is {gen_tree.tree_depth}. The modality "
+          f"weight is per internal node, so the node sets have to correspond.")
+    if img_tree.num_classes != gen_tree.num_classes:
+      raise ValueError(f"Class count mismatch: {img_tree.num_classes} vs "
+                       f"{gen_tree.num_classes}")
+
+    self.img_tree = img_tree
+    self.gen_tree = gen_tree
+    self.tree_depth = img_tree.tree_depth
+    self.num_classes = img_tree.num_classes
+
+    # One weight per internal node, indexed by the image tree's prototype index
+    # so it lines up with the similarity vector route_similarities consumes.
+    self.num_branches = len(img_tree.branches)
+    self.modality_weights = nn.Parameter(
+        torch.full((self.num_branches,), float(modality_init)))
+
+  # -- forward ----------------------------------------------------------------
+
+  def _similarities(self, tree: ProtoTree, x: torch.Tensor) -> torch.Tensor:
+    """(B, P) per-prototype similarity for one modality."""
+    features = tree.add_on_layers(tree.backbone(x))
+    return tree.reduce_activations(tree.prototype_activations(features))
+
+  def combined_similarities(self, img: torch.Tensor, gen: torch.Tensor) -> torch.Tensor:
+    s_img = self._similarities(self.img_tree, img)
+    s_gen = self._similarities(self.gen_tree, gen)
+    # sigma(m) weights genetic; see the module docstring on the sign convention.
+    w_gen = torch.sigmoid(self.modality_weights).unsqueeze(0)       # (1, P)
+    return w_gen * s_gen + (1.0 - w_gen) * s_img
+
+  def forward(self, img: torch.Tensor, gen: torch.Tensor,
+              hard_routing: bool = False) -> Tuple[torch.Tensor, Dict]:
+    similarities = self.combined_similarities(img, gen)
+    logits, info = self.img_tree.route_similarities(similarities, hard_routing)
+    info["modality_gen_weight"] = torch.sigmoid(self.modality_weights).detach()
+    return logits, info
+
+  def hard_routing_predictions(self, info: Dict) -> torch.Tensor:
+    return self.img_tree.hard_routing_predictions(info)
+
+  # -- modality regularisation -------------------------------------------------
+
+  def modality_polarization_loss(self) -> torch.Tensor:
+    """Binary entropy of sigma(m), averaged over nodes.
+
+    H(p) = p log p + (1-p) log(1-p) is negative on (0, 1) and zero at the ends,
+    so *minimising* it drives every node to commit to one modality. Returned
+    with the same sign as the reference's ModalityPolarizationLoss, i.e. already
+    negative, so the coefficient that multiplies it should be positive.
+    """
+    # Computed through logsigmoid rather than log(sigmoid(.)): in float32
+    # sigmoid(20) rounds to exactly 1.0, so the clamp-and-log form the reference
+    # uses returns 0 * log(0) = nan precisely once the weights have been clipped
+    # for interpretability. logsigmoid(-m) stays finite for every m.
+    m = self.modality_weights
+    log_p, log_1mp = F.logsigmoid(m), F.logsigmoid(-m)
+    return torch.mean(torch.sigmoid(m) * log_p + torch.sigmoid(-m) * log_1mp)
+
+  @torch.no_grad()
+  def clip_modality_weights(self, magnitude: float = 20.0) -> None:
+    """Snap every node to a single modality, for interpretability.
+
+    sigmoid(+-20) is within 2e-9 of 1 or 0, so after this each node reads exactly
+    one modality's similarity and a path's modality sequence is unambiguous.
+    """
+    self.modality_weights.copy_(
+        torch.where(self.modality_weights >= 0,
+                    torch.full_like(self.modality_weights, magnitude),
+                    torch.full_like(self.modality_weights, -magnitude)))
+
+  def genetic_node_fraction(self) -> float:
+    """Share of internal nodes currently routing on genetic similarity."""
+    return float((torch.sigmoid(self.modality_weights) > 0.5).float().mean())
+
+
+# -- threshold-based modality assignment ---------------------------------------
+
+def leaf_paths(tree: ProtoTree) -> Dict[int, Tuple[int, ...]]:
+  """leaf index -> the prototype indices of the branches on its root path.
+
+  Prototype indices, not node indices: the modality weight vector is indexed the
+  same way the similarity vector is, which ``tree._out_map`` defines.
+  """
+  out_map = tree._out_map
+  paths: Dict[int, Tuple[int, ...]] = {}
+
+  def walk(node, acc):
+    if isinstance(node, ProtoTree.Branch):
+      here = acc + (out_map[node],)
+      walk(node.left, here)
+      walk(node.right, here)
+    else:
+      paths[node.index] = acc
+
+  walk(tree._root, ())
+  return paths
+
+
+@torch.no_grad()
+def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = None):
+  """Per-leaf (correct, total) for the samples a hard traversal routes there.
+
+  This is acc_l from the method description: the accuracy of the leaf that each
+  sample actually lands in when the image tree is routed greedily. Leaves no
+  sample reaches get (0, 0) and are treated as low-accuracy, because a path
+  nothing uses is not evidence that the image modality suffices there.
+  """
+  tree.eval()
+  nodes = tree.nodes_by_index
+  stats: Dict[int, list] = {leaf.index: [0, 0] for leaf in tree.leaves}
+
+  for i, batch in enumerate(loader):
+    if max_batches is not None and i >= max_batches:
+      break
+    x, y = batch["x"].to(device), batch["y"].to(device)
+    _, info = tree(x)
+    ps = info["ps"]
+
+    # Same greedy walk hard_routing_predictions does, but we keep the leaf each
+    # sample reaches rather than only its predicted class.
+    current = torch.zeros(y.shape[0], dtype=torch.long, device=device)
+    for _ in range(tree.tree_depth):
+      nxt = current.clone()
+      for node_index in current.unique().tolist():
+        node = nodes[node_index]
+        if not isinstance(node, ProtoTree.Branch):
+          continue
+        here = current == node_index
+        go_right = ps[node_index].squeeze(1) > 0.5
+        nxt[here & go_right] = node.right.index
+        nxt[here & ~go_right] = node.left.index
+      if torch.equal(nxt, current):
+        break
+      current = nxt
+
+    for leaf_index in current.unique().tolist():
+      mask = current == leaf_index
+      predicted = int(nodes[leaf_index].distribution().argmax())
+      stats[leaf_index][0] += int((y[mask] == predicted).sum())
+      stats[leaf_index][1] += int(mask.sum())
+
+  return stats
+
+
+@torch.no_grad()
+def initialize_modality_weights(alp: "MultiModalProtoTree", stats: Dict[int, list],
+                                threshold: float, tau: float = 10.0) -> Dict:
+  """Threshold-based modality assignment.
+
+  Every branch on the path to a leaf whose hard-routing accuracy exceeds
+  ``threshold`` is set to image; every other branch is set to genetic. The point
+  is to keep the image subtrees that already classify well and spend the genetic
+  modality only where the image tree was failing.
+
+  Sign follows this module's convention -- sigma(m) weights genetic -- so image
+  is -tau and genetic is +tau. The reference repo, which weights image with
+  sigma(m), uses +10 for image and -10 for genetic; copying its signs here would
+  invert the assignment.
+
+  A natural ``threshold`` is the genetic tree's own accuracy: keep only the image
+  paths that are already at least as good as going genetic would be.
+  """
+  paths = leaf_paths(alp.img_tree)
+  keep: set = set()
+  high_acc_leaves = 0
+  for leaf_index, (correct, total) in stats.items():
+    if total > 0 and correct / total > threshold:
+      high_acc_leaves += 1
+      keep.update(paths[leaf_index])
+
+  alp.modality_weights.fill_(tau)                 # default: genetic
+  for proto_index in keep:
+    alp.modality_weights[proto_index] = -tau      # image where it already works
+
+  covered = sum(t for l, (c, t) in stats.items()
+                if paths[l] and all(p in keep for p in paths[l]))
+  total_samples = sum(t for _, t in stats.values())
+  return {
+      "high_accuracy_leaves": high_acc_leaves,
+      "image_nodes": len(keep),
+      "genetic_nodes": alp.num_branches - len(keep),
+      "all_image_path_samples": covered,
+      "total_samples": total_samples,
+      "all_image_path_fraction": covered / total_samples if total_samples else 0.0,
+  }
+
+
+@torch.no_grad()
+def initialize_leaf_distributions(alp: "MultiModalProtoTree", stats: Dict[int, list],
+                                  threshold: float) -> int:
+  """Seed each leaf from the modality its path ends up using.
+
+  Paths kept as image keep the image tree's logits; the rest take the genetic
+  tree's, so the fused tree starts from the better-informed distribution on
+  either side rather than from scratch.
+  """
+  paths = leaf_paths(alp.img_tree)
+  keep = {p for leaf, (c, t) in stats.items() if t > 0 and c / t > threshold
+          for p in paths[leaf]}
+  gen_leaves = {leaf.index: leaf for leaf in alp.gen_tree.leaves}
+  swapped = 0
+  for leaf in alp.img_tree.leaves:
+    path = paths[leaf.index]
+    if path and all(p in keep for p in path):
+      continue                                    # all-image path: keep image logits
+    leaf._dist_params.copy_(gen_leaves[leaf.index]._dist_params)
+    swapped += 1
+  return swapped
