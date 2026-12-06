@@ -306,9 +306,40 @@ scontrol show job <id> | tr ' ' '\n' | grep -E 'TimeLimit|EndTime'   # what's le
    resnet, wrong for a densenet, whose final conv emits `growth_rate` (32)
    channels while the block it sits in outputs the concatenation of every layer
    before it (1024 for densenet121). Trunks expose `out_channels`; ask them.
-8. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
+8. **Neither budget flag can stop a sweep hung inside `wandb.agent`.**
+   `--trialtime` is enforced by `run_trial` against the `main.py` subprocess, and
+   `--walltime` is only checked *between* `wandb.agent` calls, so a hang in the
+   call itself is unbounded by both. Symptom: the agent process is alive, its log
+   ends at `wandb.wandb_agent - INFO - Running runs: []`, and `pgrep -af main.py`
+   shows no child. Both local GeneticCNN sweeps did this and idled for 2 h 15 m
+   past their 2 h budget. Check progress by counting trial directories on disk,
+   not by trusting that the agent is still running.
+9. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
    sweeps and they simply stopped reporting. Cross-check `squeue` against the
    wandb run list, not just the UI.
+
+## Multimodal (ALP)
+
+`train_alp.py` fuses a trained image ProtoTree and a trained genetic ProtoTree
+into one tree whose every internal node routes on
+`sigma(m_n) * s_n^(G) + (1 - sigma(m_n)) * s_n^(I)`.
+
+- **`sigma(m)` weights genetic here**, the opposite of
+  `../protopnext-image-genetic`, whose `get_modality_weights` returns
+  `img_weights = sigmoid(m)`. Same model under `m -> -m`, but every
+  initialisation sign flips: image is `-tau` here and `+10` there. Do not copy
+  signs across without flipping them.
+- **Measure leaf accuracy on val, not train.** The image tree scores 0.997 on
+  the split it was fitted on against 0.777 on val, so a train-based threshold
+  marks nearly every path image-sufficient (736/1023 image nodes vs 588/1023)
+  and leaves the genetic modality nothing to do. The reference uses `val_loader`.
+- The polarization loss must go through `logsigmoid`. The reference's
+  clamp-and-log form returns `nan` once the weights are clipped, because in
+  float32 `sigmoid(20)` rounds to exactly 1.0.
+- The dataset runs in **image** mode, not dna: its batches already carry the
+  paired barcode under `"gen"`, which is the pair ALP consumes.
+- Both trees must share depth and class count -- the modality weight is per
+  internal node, so the node sets have to correspond.
 
 ## Resuming
 
