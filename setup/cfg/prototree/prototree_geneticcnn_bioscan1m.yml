@@ -1,8 +1,9 @@
+# NOTE: no log.abandon here, deliberately. This config was derived from an image
+# ProtoTree sweep trial whose gate was "below 0.20 hard val balanced accuracy at
+# epoch 14". The genetic tree starts slower -- it reached 0.1857 hard / 0.4812
+# soft at epoch 14 and was still climbing -- so that gate killed it before the
+# joint phase ran at all. Gates tuned for one modality do not transfer.
 log:
-  abandon:
-    below: 0.2
-    epoch: 14
-    metric: val.hard_balanced_accuracy
   checkpoint:
     every: 1
     model: true
