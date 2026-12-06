@@ -118,7 +118,7 @@ def main():
                         max_batches=cfg.get("init_batches"))
   reached = sum(1 for _, t in stats.values() if t > 0)
   overall = sum(c for c, _ in stats.values()) / max(1, sum(t for _, t in stats.values()))
-  print(f"  {reached}/{len(stats)} leaves reached; image tree train accuracy {overall:.4f}")
+  print(f"  {reached}/{len(stats)} leaves reached; image tree {init_split} accuracy {overall:.4f}")
 
   threshold = cfg.get("modality_threshold")
   if threshold is None:
