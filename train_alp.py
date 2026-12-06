@@ -1,0 +1,251 @@
+"""Train an ALP -- a multimodal ProtoTree -- from a trained image tree and a trained
+genetic tree.
+
+This is a driver rather than a Trainer subclass because ALP takes two inputs per
+sample, while every trainer in src/trainer assumes one. Eighteen cluster sweeps
+are running against ProtoTreeTrainer, so it is left alone.
+
+The recipe follows the method description:
+
+  1. load the image ProtoTree and the genetic ProtoTree, which must share depth
+     and class count;
+  2. measure each leaf's accuracy under a hard traversal of the *image* tree;
+  3. set every node on a path to a leaf above the threshold to image, the rest to
+     genetic (threshold defaults to the genetic tree's own accuracy, so an image
+     path is kept only when it already does at least as well as going genetic);
+  4. seed each leaf from whichever modality its path ends up using;
+  5. freeze the image trunk, add-on layers and prototypes, and train the genetic
+     side plus the modality weights;
+  6. clip the modality weights so every node commits to one modality.
+
+Usage: python train_alp.py --cfg setup/cfg/alp/alp_bioscan1m.yml
+"""
+import argparse
+import json
+import os
+import time
+
+import torch
+import torch.nn.functional as F
+import yaml
+from tqdm import tqdm
+
+from src.dataset import init_dataset
+from src.model.alp import (MultiModalProtoTree, initialize_leaf_distributions,
+                           initialize_modality_weights, leaf_accuracy, leaf_paths)
+from src.model.prototree import ProtoTree
+
+
+def balanced_accuracy(predictions, targets, num_classes):
+  """Mean per-class recall, over the classes actually present in targets."""
+  correct = torch.zeros(num_classes, device=targets.device)
+  total = torch.zeros(num_classes, device=targets.device)
+  total.index_add_(0, targets, torch.ones_like(targets, dtype=torch.float))
+  correct.index_add_(0, targets, (predictions == targets).float())
+  seen = total > 0
+  return float((correct[seen] / total[seen]).mean())
+
+
+def build_tree(spec):
+  """Construct a ProtoTree from a saved run's cfg and load its weights."""
+  cfg = yaml.safe_load(open(spec["config"]))
+  model_cfg = {k: v for k, v in cfg["run"]["model"].items()
+               if k not in ("name", "checkpoint", "backbone_checkpoint")}
+  tree = ProtoTree(**model_cfg)
+  state = torch.load(spec["checkpoint"], map_location="cpu", weights_only=True)
+  tree.load_state_dict(state, strict=True)
+  return tree, cfg
+
+
+@torch.no_grad()
+def evaluate(alp, loader, device, num_classes, desc):
+  """Hard-routed and soft balanced accuracy over a split."""
+  alp.eval()
+  hard_pred, soft_pred, ys = [], [], []
+  for batch in tqdm(loader, desc=desc, leave=False):
+    img, gen, y = batch["x"].to(device), batch["gen"].to(device), batch["y"].to(device)
+    logits, info = alp(img, gen)
+    soft_pred.append(logits.argmax(1))
+    hard_pred.append(alp.hard_routing_predictions(info))
+    ys.append(y)
+  hard_pred, soft_pred, ys = torch.cat(hard_pred), torch.cat(soft_pred), torch.cat(ys)
+  return {"balanced_accuracy": balanced_accuracy(soft_pred, ys, num_classes),
+          "hard_balanced_accuracy": balanced_accuracy(hard_pred, ys, num_classes)}
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Train a multimodal (ALP) ProtoTree")
+  parser.add_argument("--cfg", required=True)
+  args = parser.parse_args()
+  cfg = yaml.safe_load(open(args.cfg))
+
+  device = torch.device("cuda" if torch.cuda.is_available() and cfg.get("n_gpus", 1) else "cpu")
+  torch.manual_seed(cfg.get("seed", 0))
+
+  savedir = os.path.join("saved", cfg["name"])
+  os.makedirs(savedir, exist_ok=True)
+
+  img_tree, img_cfg = build_tree(cfg["image_tree"])
+  gen_tree, _ = build_tree(cfg["genetic_tree"])
+  print(f"image tree: depth {img_tree.tree_depth}, {len(img_tree.branches)} branches, "
+        f"{img_tree.num_classes} classes")
+  print(f"genetic tree: depth {gen_tree.tree_depth}, {len(gen_tree.branches)} branches")
+
+  alp = MultiModalProtoTree(img_tree, gen_tree).to(device)
+
+  # The dataset runs in *image* mode: its batches carry the paired barcode under
+  # "gen" alongside the image, which is exactly the pair ALP consumes.
+  dataset_cfg = dict(img_cfg["run"]["dataset"])
+  dataset_cfg.pop("modality", None)
+  dataset_cfg.update(cfg.get("dataset_override", {}))
+  splits, collate = init_dataset(dataset_cfg)
+  loaders = {
+      name: torch.utils.data.DataLoader(
+          splits[name], collate_fn=collate, shuffle=(name == "train"),
+          **{k: v for k, v in dataset_cfg[name].items()
+             if k in ("batch_size", "num_workers", "pin_memory", "persistent_workers")})
+      for name in ("train", "val", "test")}
+  num_classes = alp.num_classes
+
+  # -- initialisation --------------------------------------------------------
+  # The validation split, not train, matching the reference's use of val_loader.
+  # The image tree was fitted on train and scores 0.997 there against 0.777 on
+  # val, so thresholding on train accuracy would mark almost every path "good
+  # enough for image" and leave the genetic modality nothing to do.
+  init_split = cfg.get("init_split", "val")
+  print(f"\nmeasuring image-tree leaf accuracy (hard traversal, {init_split} split)...")
+  stats = leaf_accuracy(img_tree.to(device), loaders[init_split], device,
+                        max_batches=cfg.get("init_batches"))
+  reached = sum(1 for _, t in stats.values() if t > 0)
+  overall = sum(c for c, _ in stats.values()) / max(1, sum(t for _, t in stats.values()))
+  print(f"  {reached}/{len(stats)} leaves reached; image tree train accuracy {overall:.4f}")
+
+  threshold = cfg.get("modality_threshold")
+  if threshold is None:
+    # The method's natural choice: keep an image path only if it is already at
+    # least as accurate as the genetic tree would be.
+    gen_metrics = evaluate_unimodal(gen_tree.to(device), loaders["val"], device,
+                                    num_classes, "gen tree val")
+    threshold = gen_metrics["hard_balanced_accuracy"]
+    print(f"  threshold = genetic tree hard val balanced accuracy = {threshold:.4f}")
+  else:
+    print(f"  threshold = {threshold:.4f} (configured)")
+
+  tau = float(cfg.get("tau", 10.0))
+  summary = initialize_modality_weights(alp, stats, threshold, tau)
+  swapped = initialize_leaf_distributions(alp, stats, threshold)
+  print(f"  {summary['high_accuracy_leaves']} leaves above threshold -> "
+        f"{summary['image_nodes']} image nodes, {summary['genetic_nodes']} genetic nodes")
+  print(f"  all-image paths cover {summary['all_image_path_fraction']*100:.2f}% of samples")
+  print(f"  {swapped} leaves seeded from the genetic tree")
+
+  # -- freeze the image side -------------------------------------------------
+  for module in (alp.img_tree.backbone, alp.img_tree.add_on_layers):
+    for p in module.parameters():
+      p.requires_grad = False
+  alp.img_tree.prototype_vectors.requires_grad = False
+  trainable = [p for p in alp.parameters() if p.requires_grad]
+  print(f"\ntrainable tensors: {len(trainable)} "
+        f"({sum(p.numel() for p in trainable)/1e6:.2f}M params)")
+
+  opt = torch.optim.AdamW([
+      {"params": alp.gen_tree.backbone.parameters(), "lr": float(cfg["lr"]["backbone"])},
+      {"params": alp.gen_tree.add_on_layers.parameters(), "lr": float(cfg["lr"]["addon"])},
+      {"params": [alp.gen_tree.prototype_vectors], "lr": float(cfg["lr"]["prototype"])},
+      {"params": [alp.modality_weights], "lr": float(cfg["lr"]["modality"])},
+  ], weight_decay=float(cfg.get("weight_decay", 0.0)))
+
+  coef = cfg["loss"]
+  history = []
+  for epoch in range(int(cfg["epochs"])):
+    alp.train()
+    old_leaf_dist = alp.img_tree.leaf_distribution_snapshot()
+    num_batches = len(loaders["train"])
+    started = time.time()
+    running = {"total": 0.0, "nll": 0.0, "routing": 0.0}
+
+    for batch in tqdm(loaders["train"], desc=f"epoch {epoch}", leave=False):
+      img, gen, y = batch["x"].to(device), batch["gen"].to(device), batch["y"].to(device)
+      logits, info = alp(img, gen)
+      similarity = info["similarity_score_to_each_prototype"]
+
+      nll = F.nll_loss(logits, y)
+      # cluster and variability are taken on the combined similarity, because
+      # that is what the tree actually routes on; orthogonality is taken on the
+      # genetic prototypes only, since the image ones are frozen and contribute
+      # a constant.
+      cluster = torch.mean(torch.max(similarity, dim=1)[0])
+      variability = torch.var(similarity, dim=0).mean()
+      protos = alp.gen_tree.prototype_vectors.reshape(
+          alp.gen_tree.prototype_vectors.shape[0], -1)
+      protos = F.normalize(protos, p=2, dim=-1)
+      gram = protos @ protos.t()
+      gram = gram - torch.eye(gram.shape[0], device=gram.device)
+      n = gram.shape[0]
+      orthogonality = torch.norm(gram, p=2) / (n * (n - 1))
+      routing = alp.modality_polarization_loss()
+
+      total = (float(coef.get("nll", 1.0)) * nll
+               + float(coef.get("cluster", 0.0)) * cluster
+               + float(coef.get("variability", 0.0)) * variability
+               + float(coef.get("orthogonality", 0.0)) * orthogonality
+               + float(coef.get("routing", 0.0)) * routing)
+
+      opt.zero_grad()
+      total.backward()
+      opt.step()
+      with torch.no_grad():
+        alp.img_tree.batch_derivative_free_update(info, y, num_batches, old_leaf_dist)
+
+      running["total"] += total.detach().item()
+      running["nll"] += nll.detach().item()
+      running["routing"] += routing.detach().item()
+
+    metrics = evaluate(alp, loaders["val"], device, num_classes, "val")
+    metrics.update({k: v / num_batches for k, v in running.items()})
+    metrics["genetic_node_fraction"] = alp.genetic_node_fraction()
+    metrics["time"] = time.time() - started
+    history.append(metrics)
+    print(f"epoch {epoch:3d}  val_hard {metrics['hard_balanced_accuracy']:.4f}  "
+          f"val_soft {metrics['balanced_accuracy']:.4f}  nll {metrics['nll']:.3f}  "
+          f"gen_nodes {metrics['genetic_node_fraction']*100:.1f}%  "
+          f"{metrics['time']:.0f}s", flush=True)
+    json.dump(history, open(os.path.join(savedir, "history.json"), "w"), indent=1)
+    torch.save(alp.state_dict(), os.path.join(savedir, "model.pt"))
+
+  # -- commit each node to one modality --------------------------------------
+  print("\nclipping modality weights...")
+  alp.clip_modality_weights()
+  final = {"val": evaluate(alp, loaders["val"], device, num_classes, "val"),
+           "test": evaluate(alp, loaders["test"], device, num_classes, "test"),
+           "genetic_node_fraction": alp.genetic_node_fraction()}
+  paths = leaf_paths(alp.img_tree)
+  gen_nodes = {i for i in range(alp.num_branches)
+               if float(torch.sigmoid(alp.modality_weights[i])) > 0.5}
+  image_only_leaves = sum(1 for p in paths.values() if p and not (set(p) & gen_nodes))
+  final["image_only_leaves"] = image_only_leaves
+  final["leaves"] = len(paths)
+  print(json.dumps(final, indent=1))
+  json.dump(final, open(os.path.join(savedir, "final.json"), "w"), indent=1)
+  torch.save(alp.state_dict(), os.path.join(savedir, "model.pt"))
+
+
+@torch.no_grad()
+def evaluate_unimodal(tree, loader, device, num_classes, desc):
+  """Hard/soft balanced accuracy of a single-modality tree, for the threshold."""
+  tree.eval()
+  key = "gen" if tree.backbone.__class__.__name__ == "GeneticCNN2D" else "x"
+  hard_pred, soft_pred, ys = [], [], []
+  for batch in tqdm(loader, desc=desc, leave=False):
+    x, y = batch[key].to(device), batch["y"].to(device)
+    logits, info = tree(x)
+    soft_pred.append(logits.argmax(1))
+    hard_pred.append(tree.hard_routing_predictions(info))
+    ys.append(y)
+  hard_pred, soft_pred, ys = torch.cat(hard_pred), torch.cat(soft_pred), torch.cat(ys)
+  return {"balanced_accuracy": balanced_accuracy(soft_pred, ys, num_classes),
+          "hard_balanced_accuracy": balanced_accuracy(hard_pred, ys, num_classes)}
+
+
+if __name__ == "__main__":
+  main()
