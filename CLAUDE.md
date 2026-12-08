@@ -341,6 +341,55 @@ into one tree whose every internal node routes on
 - Both trees must share depth and class count -- the modality weight is per
   internal node, so the node sets have to correspond.
 
+### Why the node-level threshold sweep is a step function
+
+Sweeping `t` over {0, 0.2, 0.4, 0.6, 0.8, 1.0} on bioscan1m gives test hard
+balanced accuracy 0.7777 / 0.7780 / 0.7793 / 0.7791 / 0.7794 / 0.9035 -- flat at
+the image tree's level for every *trained* threshold, then a 12.6-point jump at
+the all-genetic endpoint. Four things were ruled out and one confirmed:
+
+- **Not a bimodal `acc_l`.** 410 of 519 reached leaves have per-leaf accuracy
+  strictly between 0 and 1, cleanly unimodal. The threshold sweeps smoothly.
+- **Not the depth regulariser.** It works exactly as designed -- genetic nodes
+  scale 0.6 / 1.9 / 4.4 / 8.7% with t, expected barcode queries stay at
+  0.001-0.039, image-only leaves rise to 1010/1024 -- and buys zero accuracy.
+- **The endpoints were never trained.** t=0 and t=1 were run at `epochs: 0` as
+  sanity checks, so they are initialisations; the interiors are 30-epoch runs
+  that collapsed. Comparing them directly overstates the step.
+- **Training overrides the initialisation.** t=0.8 *initialises* with more
+  genetic nodes than t=0.2 yet *ends* with fewer (8.7% vs 20.0%).
+- **`tau=10` saturates the modality weights.** `d sigma/dm` is 4.5e-5 at m=10
+  against 4.5e-2 at m=3 -- a thousandfold -- so the weights barely move off
+  whatever the threshold assigned, and `routing`/`modality_depth` gradients are
+  scaled by the same factor. Initialise nearer the decision boundary (tau 2-3)
+  if the weights are meant to be learned rather than assigned.
+
+The root cause is structural: **the modality weight is per node, so one choice
+serves every sample.** With the top levels image (emergent from the threshold
+init -- a node is image if it lies on *any* high-accuracy path, and the root
+lies on all of them), every sample is image-routed through the consequential
+splits and no mixture helps.
+
+### Per-sample deferral: a frontier, but not ALP
+
+Deferring *per sample* -- run the image tree, send the least-confident fraction
+to the genetic tree -- gives the smooth frontier the node-level sweep cannot:
+0.7775 / 0.8498 / 0.8895 / 0.9256 / 0.9029 at query rates 0 / 10 / 20 / 50 /
+100%. The peak **exceeds both unimodal models**, because the image tree beats
+genetic on specimens it is confident about.
+
+Recorded as a negative result for ALP, not a solution: it is a two-model
+cascade, not a multimodal tree. It abandons the property ALP exists for -- one
+tree whose per-node modality you can read off -- since a deferred specimen is
+explained by the genetic tree alone and a kept one by the image tree alone.
+
+A learned gate does **not** beat plain `maxprob` here: logistic regression and
+gradient boosting over routing margins, per-leaf historical accuracy, entropy
+and margin all matched it and were worse at 50%. The oracle reaches 0.9687 at a
+20% query rate, so ~7.8 points sit in the deferral decision, but the image
+tree's errors are confidently wrong and nothing in its internal state separates
+them.
+
 ## Resuming
 
 `python main.py --cfg saved/<name>/cfg.yml --resume`. `Config._prepare_cfg_from_checkpoint`
