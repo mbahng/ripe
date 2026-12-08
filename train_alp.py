@@ -31,8 +31,9 @@ import yaml
 from tqdm import tqdm
 
 from src.dataset import init_dataset
-from src.model.alp import (MultiModalProtoTree, initialize_leaf_distributions,
-                           initialize_modality_weights, leaf_accuracy, leaf_paths)
+from src.model.alp import (DepthWeightedModalityCost, MultiModalProtoTree,
+                           initialize_leaf_distributions, initialize_modality_weights,
+                           leaf_accuracy, leaf_paths)
 from src.model.prototree import ProtoTree
 
 
@@ -156,6 +157,15 @@ def main():
   ], weight_decay=float(cfg.get("weight_decay", 0.0)))
 
   coef = cfg["loss"]
+  # Depth-aware modality cost: expected genetic nodes on a random root-to-leaf
+  # path. Penalises a genetic node near the root far more than one near a leaf,
+  # because the former forces every sample to be sequenced. Off when the
+  # coefficient is 0, which reproduces the earlier runs exactly.
+  depth_cost = DepthWeightedModalityCost(
+      alp.img_tree, discount=float(cfg.get("modality_depth_discount", 0.5))).to(device)
+  depth_coef = float(coef.get("modality_depth", 0.0))
+  print(f"depth-aware modality cost: coefficient {depth_coef}, "
+        f"discount {depth_cost.discount}")
   history = []
   for epoch in range(int(cfg["epochs"])):
     alp.train()
@@ -189,7 +199,8 @@ def main():
                + float(coef.get("cluster", 0.0)) * cluster
                + float(coef.get("variability", 0.0)) * variability
                + float(coef.get("orthogonality", 0.0)) * orthogonality
-               + float(coef.get("routing", 0.0)) * routing)
+               + float(coef.get("routing", 0.0)) * routing
+               + depth_coef * depth_cost(alp.modality_weights))
 
       opt.zero_grad()
       total.backward()
@@ -204,11 +215,13 @@ def main():
     metrics = evaluate(alp, loaders["val"], device, num_classes, "val")
     metrics.update({k: v / num_batches for k, v in running.items()})
     metrics["genetic_node_fraction"] = alp.genetic_node_fraction()
+    metrics["depth_cost"] = depth_cost.cost(alp.modality_weights)
     metrics["time"] = time.time() - started
     history.append(metrics)
     print(f"epoch {epoch:3d}  val_hard {metrics['hard_balanced_accuracy']:.4f}  "
           f"val_soft {metrics['balanced_accuracy']:.4f}  nll {metrics['nll']:.3f}  "
           f"gen_nodes {metrics['genetic_node_fraction']*100:.1f}%  "
+          f"depthcost {metrics['depth_cost']:.3f}  "
           f"{metrics['time']:.0f}s", flush=True)
     json.dump(history, open(os.path.join(savedir, "history.json"), "w"), indent=1)
     torch.save(alp.state_dict(), os.path.join(savedir, "model.pt"))
@@ -225,6 +238,13 @@ def main():
   image_only_leaves = sum(1 for p in paths.values() if p and not (set(p) & gen_nodes))
   final["image_only_leaves"] = image_only_leaves
   final["leaves"] = len(paths)
+  final["depth_cost"] = depth_cost.cost(alp.modality_weights)
+  # Mean depth of the first genetic node on paths that use one -- the directly
+  # interpretable version of what the regulariser is pushing on.
+  firsts = [next((j for j, p in enumerate(path) if p in gen_nodes), None)
+            for path in paths.values()]
+  reached = [f for f in firsts if f is not None]
+  final["mean_depth_first_genetic"] = (sum(reached) / len(reached)) if reached else None
   print(json.dumps(final, indent=1))
   json.dump(final, open(os.path.join(savedir, "final.json"), "w"), indent=1)
   torch.save(alp.state_dict(), os.path.join(savedir, "model.pt"))

@@ -209,8 +209,15 @@ def initialize_modality_weights(alp: "MultiModalProtoTree", stats: Dict[int, lis
   paths = leaf_paths(alp.img_tree)
   keep: set = set()
   high_acc_leaves = 0
+  # threshold <= 0 means "no image path is bad enough to replace", i.e. the
+  # all-image endpoint. It has to be special-cased: a leaf no evaluation sample
+  # reaches has total == 0 and so fails `correct / total > t` at *every*
+  # threshold, including negative ones. On bioscan roughly half the 1024 leaves
+  # are unreached on val, so without this t=0 silently leaves ~500 paths genetic
+  # and is not the endpoint it looks like.
+  keep_everything = threshold <= 0.0
   for leaf_index, (correct, total) in stats.items():
-    if total > 0 and correct / total > threshold:
+    if keep_everything or (total > 0 and correct / total > threshold):
       high_acc_leaves += 1
       keep.update(paths[leaf_index])
 
@@ -241,7 +248,9 @@ def initialize_leaf_distributions(alp: "MultiModalProtoTree", stats: Dict[int, l
   either side rather than from scratch.
   """
   paths = leaf_paths(alp.img_tree)
-  keep = {p for leaf, (c, t) in stats.items() if t > 0 and c / t > threshold
+  keep_everything = threshold <= 0.0          # see initialize_modality_weights
+  keep = {p for leaf, (c, t) in stats.items()
+          if keep_everything or (t > 0 and c / t > threshold)
           for p in paths[leaf]}
   gen_leaves = {leaf.index: leaf for leaf in alp.gen_tree.leaves}
   swapped = 0
@@ -252,3 +261,71 @@ def initialize_leaf_distributions(alp: "MultiModalProtoTree", stats: Dict[int, l
     leaf._dist_params.copy_(gen_leaves[leaf.index]._dist_params)
     swapped += 1
   return swapped
+
+
+# -- depth-aware modality regularisation ---------------------------------------
+
+def branch_depths(tree: ProtoTree) -> Dict[int, int]:
+  """prototype index -> depth of its branch, root = 0."""
+  out_map = tree._out_map
+  depths: Dict[int, int] = {}
+
+  def walk(node, d):
+    if isinstance(node, ProtoTree.Branch):
+      depths[out_map[node]] = d
+      walk(node.left, d + 1)
+      walk(node.right, d + 1)
+
+  walk(tree._root, 0)
+  return depths
+
+
+class DepthWeightedModalityCost(nn.Module):
+  """Penalise genetic routing in proportion to how many samples it would cost.
+
+  The method description defines this recursively, zero at the bottom-most
+  internal depth and otherwise
+
+      Lambda(n) = sigma(m_n) + Lambda(n_left) + Lambda(n_right)
+
+  with the stated intent that the penalty decay "exponentially as depth
+  increases", because a node near the root forces *every* sample through a
+  genetic query while a node near a leaf only affects the few that reach it.
+
+  Taken literally the recursion does not do that: it expands to
+  sum_n sigma(m_n), weighting every node equally regardless of depth. Inserting
+  the averaging the intent implies,
+
+      Lambda(n) = sigma(m_n) + discount * (Lambda(n_left) + Lambda(n_right))
+
+  with discount = 1/2 gives Lambda(root) = sum_n 2^-depth(n) * sigma(m_n), which
+  is exactly the expected number of genetic nodes on a uniformly random
+  root-to-leaf path -- the expected barcode queries per sample. That is both the
+  quantity actually being paid for and the exponential decay the text asks for,
+  so it is the default. discount=1.0 recovers the literal recursion.
+
+  Minimising this pushes genetic nodes down and leaves whole upper paths
+  image-only, which is what makes a sample classifiable without sequencing.
+  """
+
+  def __init__(self, tree: ProtoTree, discount: float = 0.5, normalize: bool = True):
+    super().__init__()
+    depths = branch_depths(tree)
+    weights = torch.tensor([discount ** depths[i] for i in range(len(depths))],
+                           dtype=torch.float32)
+    # Normalised so the term reads as a *fraction* of the worst case and the
+    # coefficient means the same thing at any tree depth.
+    if normalize:
+      weights = weights / weights.sum()
+    self.register_buffer("weights", weights)
+    self.discount = discount
+
+  def forward(self, modality_weights: torch.Tensor) -> torch.Tensor:
+    # sigma(m) is the genetic weight under this module's convention, so this is
+    # the (weighted) expected genetic usage. Lower is cheaper.
+    return torch.sum(self.weights * torch.sigmoid(modality_weights))
+
+  @torch.no_grad()
+  def cost(self, modality_weights: torch.Tensor) -> float:
+    """The same quantity as a plain float, for logging."""
+    return float(self(modality_weights))

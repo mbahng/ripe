@@ -5,8 +5,8 @@ image_tree:
   config: saved/backbones/prototree_img_resnet34_bioscan1m/cfg.yml
   checkpoint: saved/backbones/prototree_img_resnet34_bioscan1m/model.pt
 genetic_tree:
-  config: saved/backbones/prototree_gen_bioscan1m/cfg.yml
-  checkpoint: saved/backbones/prototree_gen_bioscan1m/model.pt
+  config: saved/backbones/prototree_gen_bioscan1m_1024/cfg.yml
+  checkpoint: saved/backbones/prototree_gen_bioscan1m_1024/model.pt
 modality_threshold: null
 tau: 10.0
 init_split: val
@@ -24,6 +24,7 @@ loss:
   variability: -0.41
   orthogonality: 0.16
   routing: 1.0
+  modality_depth: 1.0
 dataset_override:
   train:
     batch_size: 48
@@ -44,3 +45,4 @@ dataset_override:
     persistent_workers: true
     pin_memory: true
     subsample: 1.0
+modality_depth_discount: 0.5
