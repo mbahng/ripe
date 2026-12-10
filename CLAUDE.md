@@ -414,10 +414,11 @@ to the genetic tree -- gives the smooth frontier the node-level sweep cannot:
 genetic on specimens it is confident about.
 
 Recorded as a negative result for ALP, not a solution: it is a two-model
-cascade, not a multimodal tree. Superseded in any case by `base_modality:
-genetic` above, which reaches comparable accuracy inside a single ALP tree. It abandons the property ALP exists for -- one
-tree whose per-node modality you can read off -- since a deferred specimen is
-explained by the genetic tree alone and a kept one by the image tree alone.
+cascade, not a multimodal tree, and it abandons the property ALP exists for --
+one tree whose per-node modality you can read off -- since a deferred specimen
+is explained by the genetic tree alone and a kept one by the image tree alone.
+Superseded in any case by `base_modality: genetic` above, which reaches
+comparable accuracy inside a single ALP tree.
 
 A learned gate does **not** beat plain `maxprob` here: logistic regression and
 gradient boosting over routing margins, per-leaf historical accuracy, entropy
