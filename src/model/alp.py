@@ -143,7 +143,8 @@ def leaf_paths(tree: ProtoTree) -> Dict[int, Tuple[int, ...]]:
 
 
 @torch.no_grad()
-def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = None):
+def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = None,
+                  key: str = "x"):
   """Per-leaf (correct, total) for the samples a hard traversal routes there.
 
   This is acc_l from the method description: the accuracy of the leaf that each
@@ -158,7 +159,7 @@ def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = 
   for i, batch in enumerate(loader):
     if max_batches is not None and i >= max_batches:
       break
-    x, y = batch["x"].to(device), batch["y"].to(device)
+    x, y = batch[key].to(device), batch["y"].to(device)
     _, info = tree(x)
     ps = info["ps"]
 

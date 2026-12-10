@@ -59,13 +59,14 @@ def build_tree(spec):
 
 
 @torch.no_grad()
-def evaluate(alp, loader, device, num_classes, desc):
+def evaluate(alp, loader, device, num_classes, desc, base_key="x", other_key="gen"):
   """Hard-routed and soft balanced accuracy over a split."""
   alp.eval()
   hard_pred, soft_pred, ys = [], [], []
   for batch in tqdm(loader, desc=desc, leave=False):
-    img, gen, y = batch["x"].to(device), batch["gen"].to(device), batch["y"].to(device)
-    logits, info = alp(img, gen)
+    base, other, y = (batch[base_key].to(device), batch[other_key].to(device),
+                      batch["y"].to(device))
+    logits, info = alp(base, other)
     soft_pred.append(logits.argmax(1))
     hard_pred.append(alp.hard_routing_predictions(info))
     ys.append(y)
@@ -92,6 +93,15 @@ def main():
         f"{img_tree.num_classes} classes")
   print(f"genetic tree: depth {gen_tree.tree_depth}, {len(gen_tree.branches)} branches")
 
+  # Which tree supplies the topology. MultiModalProtoTree routes its first
+  # argument through img_tree, so swapping the trees in the config is not
+  # enough -- the batch tensors have to follow. base_modality: genetic fuses on
+  # the genetic tree's structure (0.9029) instead of the image tree's (0.7777)
+  # and substitutes image where image suffices; sigma(m) then weights image.
+  base_modality = cfg.get("base_modality", "image")
+  base_key, other_key = (("x", "gen") if base_modality == "image" else ("gen", "x"))
+  print(f"base modality: {base_modality} (topology tree reads batch['{base_key}'])")
+
   alp = MultiModalProtoTree(img_tree, gen_tree).to(device)
 
   # The dataset runs in *image* mode: its batches carry the paired barcode under
@@ -116,7 +126,7 @@ def main():
   init_split = cfg.get("init_split", "val")
   print(f"\nmeasuring image-tree leaf accuracy (hard traversal, {init_split} split)...")
   stats = leaf_accuracy(img_tree.to(device), loaders[init_split], device,
-                        max_batches=cfg.get("init_batches"))
+                        max_batches=cfg.get("init_batches"), key=base_key)
   reached = sum(1 for _, t in stats.values() if t > 0)
   overall = sum(c for c, _ in stats.values()) / max(1, sum(t for _, t in stats.values()))
   print(f"  {reached}/{len(stats)} leaves reached; image tree {init_split} accuracy {overall:.4f}")
@@ -149,6 +159,20 @@ def main():
   print(f"\ntrainable tensors: {len(trainable)} "
         f"({sum(p.numel() for p in trainable)/1e6:.2f}M params)")
 
+  # The modality weights and the genetic branch cannot be trained together from
+  # a cold start. The weights collapse to image inside one epoch (28.5% -> 5.1%
+  # genetic at tau=2), after which sigma(m) ~ 0 means the genetic prototypes
+  # receive almost no gradient, never adapt to this tree's topology, and image
+  # stays the better choice forever -- a death spiral. Freezing the weights for
+  # a warm-up lets the genetic prototypes re-specialise to the splits they are
+  # actually being asked to make (they were trained for a *different* tree's
+  # node semantics) before the fusion is allowed to judge them. Same idea as
+  # ProtoTree's own warm/joint split.
+  modality_warmup = int(cfg.get("modality_warmup_epochs", 0))
+  if modality_warmup:
+    alp.modality_weights.requires_grad_(False)
+    print(f"modality weights frozen for the first {modality_warmup} epochs")
+
   opt = torch.optim.AdamW([
       {"params": alp.gen_tree.backbone.parameters(), "lr": float(cfg["lr"]["backbone"])},
       {"params": alp.gen_tree.add_on_layers.parameters(), "lr": float(cfg["lr"]["addon"])},
@@ -168,6 +192,10 @@ def main():
         f"discount {depth_cost.discount}")
   history = []
   for epoch in range(int(cfg["epochs"])):
+    if modality_warmup and epoch == modality_warmup:
+      alp.modality_weights.requires_grad_(True)
+      print(f"epoch {epoch}: unfreezing modality weights "
+            f"(genetic nodes {alp.genetic_node_fraction()*100:.1f}%)", flush=True)
     alp.train()
     old_leaf_dist = alp.img_tree.leaf_distribution_snapshot()
     num_batches = len(loaders["train"])
@@ -175,8 +203,9 @@ def main():
     running = {"total": 0.0, "nll": 0.0, "routing": 0.0}
 
     for batch in tqdm(loaders["train"], desc=f"epoch {epoch}", leave=False):
-      img, gen, y = batch["x"].to(device), batch["gen"].to(device), batch["y"].to(device)
-      logits, info = alp(img, gen)
+      base, other, y = (batch[base_key].to(device), batch[other_key].to(device),
+                        batch["y"].to(device))
+      logits, info = alp(base, other)
       similarity = info["similarity_score_to_each_prototype"]
 
       nll = F.nll_loss(logits, y)
@@ -212,7 +241,7 @@ def main():
       running["nll"] += nll.detach().item()
       running["routing"] += routing.detach().item()
 
-    metrics = evaluate(alp, loaders["val"], device, num_classes, "val")
+    metrics = evaluate(alp, loaders["val"], device, num_classes, "val", base_key, other_key)
     metrics.update({k: v / num_batches for k, v in running.items()})
     metrics["genetic_node_fraction"] = alp.genetic_node_fraction()
     metrics["depth_cost"] = depth_cost.cost(alp.modality_weights)
@@ -229,8 +258,9 @@ def main():
   # -- commit each node to one modality --------------------------------------
   print("\nclipping modality weights...")
   alp.clip_modality_weights()
-  final = {"val": evaluate(alp, loaders["val"], device, num_classes, "val"),
-           "test": evaluate(alp, loaders["test"], device, num_classes, "test"),
+  final = {"val": evaluate(alp, loaders["val"], device, num_classes, "val", base_key, other_key),
+           "test": evaluate(alp, loaders["test"], device, num_classes, "test",
+                            base_key, other_key),
            "genetic_node_fraction": alp.genetic_node_fraction()}
   paths = leaf_paths(alp.img_tree)
   gen_nodes = {i for i in range(alp.num_branches)
