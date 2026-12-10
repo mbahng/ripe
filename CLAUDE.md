@@ -364,11 +364,46 @@ the all-genetic endpoint. Four things were ruled out and one confirmed:
   scaled by the same factor. Initialise nearer the decision boundary (tau 2-3)
   if the weights are meant to be learned rather than assigned.
 
-The root cause is structural: **the modality weight is per node, so one choice
-serves every sample.** With the top levels image (emergent from the threshold
-init -- a node is image if it lies on *any* high-accuracy path, and the root
-lies on all of them), every sample is image-routed through the consequential
-splits and no mixture helps.
+Two causes, one of which is fixable:
+
+**The modality weight is per node, so one choice serves every sample.** With the
+top levels image (emergent from the threshold init -- a node is image if it lies
+on *any* high-accuracy path, and the root lies on all of them), every sample is
+image-routed through the consequential splits and no mixture helps.
+
+**The frozen branch wins by default.** `train_alp.py` freezes `img_tree`'s trunk,
+add-on layers and prototypes and trains `gen_tree`'s. The frozen branch is
+already optimal for the nodes it is being asked about, while the trainable one
+starts mismatched, so the NLL gradient on `m_n` prefers the frozen modality at
+nearly every node. This is why nothing on the training side moved it: t from 0.5
+to 0.9, tau 10 to 2, 30 to 500 epochs, and a 150-epoch modality warm-up all left
+it at 0.775-0.786, and the weights still collapsed 28.5% -> 4.1% (t=0.5) and
+57.3% -> 27.6% (t=0.9) within one epoch of unfreezing.
+
+**Do not explain this by topology.** An earlier version of this note claimed the
+genetic prototypes could not reproduce "the image tree's splits" because the
+structure encoded image-derived decisions. That is false and was checked: two
+ProtoTrees of the same depth have *identical* structure -- same leaf set, same
+root-to-leaf paths, same `_out_map` -- because `_init_tree` is deterministic
+given depth. There is only one topology. The asymmetry is entirely about which
+branch is frozen and what the threshold measures.
+
+**The fix is to make the strong model the base.** Pass the trees in the opposite
+roles (`base_modality: genetic`), so the *genetic* branch is frozen and the image
+branch trains, and the threshold measures per-leaf accuracy of the genetic tree
+("keep genetic where genetic is already good") rather than of the image tree.
+At t=0.9 that keeps 541 of 1023 nodes genetic and reaches **0.8993 val hard with
+52.9% genetic nodes** -- against 0.7766 for the image tree and 0.8958 for the
+genetic tree -- i.e. genetic-level accuracy with 47% of decisions made on images.
+Same architecture, same per-node modality weight, same threshold init.
+
+`base_modality` is a real flag, not just a config swap: `MultiModalProtoTree.
+forward` routes its first argument through `img_tree`, so exchanging the trees
+alone feeds a 3-channel image into the 4-channel DNA trunk. The flag swaps the
+batch tensors with them, and `leaf_accuracy` takes a matching `key`.
+
+Endpoints still behave: because the topology is shared, `t=0` reproduces the
+base tree exactly and `t=1` the substituting tree exactly, in either direction.
 
 ### Per-sample deferral: a frontier, but not ALP
 
@@ -379,7 +414,8 @@ to the genetic tree -- gives the smooth frontier the node-level sweep cannot:
 genetic on specimens it is confident about.
 
 Recorded as a negative result for ALP, not a solution: it is a two-model
-cascade, not a multimodal tree. It abandons the property ALP exists for -- one
+cascade, not a multimodal tree. Superseded in any case by `base_modality:
+genetic` above, which reaches comparable accuracy inside a single ALP tree. It abandons the property ALP exists for -- one
 tree whose per-node modality you can read off -- since a deferred specimen is
 explained by the genetic tree alone and a kept one by the image tree alone.
 
