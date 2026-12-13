@@ -88,17 +88,24 @@ class MultiModalProtoTree(nn.Module):
 
   @staticmethod
   def variability_loss(activation_map: torch.Tensor) -> torch.Tensor:
-    """The paper's l_var: minus the mean, over spatial positions, of the
-    variance across the P prototypes at that position.
+    """The paper's l_var, verbatim:
 
         l_var = -(1/H''W'') sum_h sum_w V[(g1 . f(x))_{h,w}]
 
-    V is taken over the P entries at a single location, so this rewards the
-    prototypes *disagreeing* with each other patch by patch. Note this is not
-    what either this repo's ProtoTreeTrainer or protopnext-image-genetic's
-    VariabilityLoss computes -- both take the variance across the *batch* for
-    each prototype and average over prototypes, which is a different quantity.
-    The sign is already negative, so its coefficient should be positive.
+    V is the variance over the P entries at a single spatial location, so a
+    large variance means the prototypes disagree patch by patch -- the
+    diversity the paper says this term "aims to encourage". The minus is part
+    of the definition, so **lambda_3 must be POSITIVE** for that to happen.
+
+    Table 10 searches lambda_3 over [-1.5, 0], which with this definition would
+    double-negate and *suppress* diversity, contradicting the paper's own
+    prose. The table's range is written for the reference implementation, whose
+    VariabilityLoss returns +var; it cannot be used as-is against the equation.
+    Magnitude carries over, sign does not.
+
+    Which variance is also the paper's, and differs from both implementations:
+    this repo's ProtoTreeTrainer and the reference both take the variance
+    across the *batch* for each prototype and average over prototypes.
     """
     return -activation_map.var(dim=1).mean()
 
@@ -119,12 +126,22 @@ class MultiModalProtoTree(nn.Module):
   # -- modality regularisation -------------------------------------------------
 
   def modality_polarization_loss(self) -> torch.Tensor:
-    """Binary entropy of sigma(m), averaged over nodes.
+    """The paper's l_routing, verbatim:
 
-    H(p) = p log p + (1-p) log(1-p) is negative on (0, 1) and zero at the ends,
-    so *minimising* it drives every node to commit to one modality. Returned
-    with the same sign as the reference's ModalityPolarizationLoss, i.e. already
-    negative, so the coefficient that multiplies it should be positive.
+        l_routing = (1/P) sum_n [ sigma(m_n) log sigma(m_n)
+                                  + (1 - sigma(m_n)) log(1 - sigma(m_n)) ]
+
+    This is *negative* binary entropy: -log 2 at sigma = 0.5, rising to 0 at
+    the poles. So it is MINIMISED at an even mixture, and **lambda_5 must be
+    NEGATIVE** to get the polarization towards +-infinity the paper describes.
+
+    Table 10 fixes lambda_5 = +0.01, which against this definition anti-
+    polarizes. The reference computes the same expression and its own comment
+    ("lower, more negative entropy = more polarized") has the direction
+    backwards; it never bit them because their CLI default is 0. Ours ran at
+    +1.0 -- a hundred times the magnitude, pointing the wrong way -- which
+    pulled every modality weight toward sigma = 0.5 and erased the threshold
+    assignment that ALP's accuracy comes from.
     """
     # Computed through logsigmoid rather than log(sigmoid(.)): in float32
     # sigmoid(20) rounds to exactly 1.0, so the clamp-and-log form the reference

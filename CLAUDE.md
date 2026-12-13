@@ -377,11 +377,15 @@ is where the accuracy lives.** ALP does not make either modality better; it
 leaves whose val accuracy already cleared `t`, so routing those samples on image
 and everything else on genetic lifts accuracy without image improving at all.
 Anything that moves `m_n` away from the initial assignment destroys that
-selection. Ours moved because the polarization coefficient was 0.1-1.0 with a
-modality lr of 1e-2; the reference leaves polarization at **0.0** (click
-default) and trains only 50 epochs, so at sigma(+-10) -- gradient 4.5e-5 -- its
-weights are nominally trainable but practically frozen. Freezing them outright
-reproduces that regime.
+selection. Ours moved for a reason that turned out to be a bug, found later and
+recorded under **The paper's loss** below: the polarization term had the wrong
+sign and ran at 0.1-1.0 with a modality lr of 1e-2, so it was actively pulling
+every weight to sigma = 0.5 rather than holding it at the poles. The reference
+leaves polarization at 0.0 (click default) and trains only 50 epochs, so at
+sigma(+-10) -- gradient 4.5e-5 -- its weights are nominally trainable but
+practically frozen. Freezing them outright reproduces that regime. **The
+step-function numbers above were all measured with the broken term and are due
+a re-run.**
 
 An earlier version of this note blamed "the frozen branch wins by default".
 That is wrong: groups A-C and D both collapse toward *image*, which is frozen in
@@ -458,36 +462,64 @@ against the paper's 8,200.
 ### The paper's loss, where the code diverged from it (`Multimodal_ProtoTree.pdf`)
 
 `l_total = l_CE + k1 l_cluster + k2 l_ortho + k3 l_var + k4 l_wd + k5 l_routing`.
-`sigma(m_n)` weights **genetic**, which is this repo's convention and the
-opposite of the reference code's. The `m_n = tau ... m_n = tau` typo in the
+`sigma(m_n)` weights **genetic** in ALP (the paper's `s^(I+G)_n` equation),
+which is this repo's convention; the paper's *CAL* section uses the opposite
+(`sigma(m_j)` weights image), which is where the reference code's
+`img_weights = sigmoid(m)` comes from. The `m_n = tau ... m_n = tau` typo in the
 threshold rule is in the published paper. There is **no depth-dependent
-regulariser** in the final paper -- the one in `DepthWeightedModalityCost` was
-an idea of ours, it works exactly as designed, and it buys zero accuracy, so its
-coefficient now defaults to 0.
+regulariser** in the paper -- `DepthWeightedModalityCost` was an idea of ours,
+it works exactly as designed, it buys zero accuracy, coefficient now 0.
 
-Three things the code got wrong, fixed in `a2606ba`:
+**The loss functions compute the paper's equations verbatim. Their coefficient
+signs therefore do NOT match Table 10, and must not be copied from it.** The
+paper is internally inconsistent on exactly two terms: its equations for
+`l_var` and `l_routing` each carry a leading minus that the reference
+implementation does not have, while Table 10's ranges are written for the
+reference. Equation and table together point both terms the wrong way. We keep
+the equations and take the *intent* from the prose, which is unambiguous
+("encourage diversity", "polarize towards +-infinity"). Table 10's magnitudes
+still carry over; only the signs do not.
 
-- **`l_var` was a different quantity.** The paper's is
-  `-(1/H''W'') sum_h sum_w V[(g1 . f(x))_{h,w}]` -- variance across the **P
-  prototypes at one spatial position**, averaged over positions, rewarding the
-  prototypes disagreeing patch by patch. This repo's `ProtoTreeTrainer` and the
-  reference's `VariabilityLoss` both take variance across the **batch** per
-  prototype instead, and `train_alp.py` inherited that. The paper's form is
-  already negated, so **its coefficient is positive** where the old one was
-  negative. On the trained bioscan trees it sits at 2.9e-2 (image) and 8.9e-3
-  (genetic); a near-zero reading on an untrained tree is just dead relu, not a
-  bug.
+- **`l_routing` was backwards, and this one was live.**
+  `l_routing = (1/P) sum_n [sigma log sigma + (1-sigma) log(1-sigma)]` is
+  *negative* entropy: -log 2 at sigma = 0.5, rising to 0 at the poles. It is
+  minimised at an even mixture, so **k5 must be negative** to polarize. Table
+  10 fixes k5 = +0.01, which anti-polarizes; the reference computes the same
+  expression and its own comment ("lower, more negative entropy = more
+  polarized") has the direction backwards. It never bit them -- their CLI
+  default is 0. **Ours ran at +1.0**: a hundred times the magnitude, pointing
+  the wrong way, pulling every modality weight toward sigma = 0.5 and erasing
+  the threshold assignment that is where ALP's accuracy comes from. Now -0.01.
+  Verified by gradient: descent grows `|m|` at every m.
+- **`l_var` was the wrong quantity, and its sign is a trap.** The paper's
+  variance is over the **P prototypes at one spatial location**, averaged over
+  locations; this repo's trainer and the reference's `VariabilityLoss` both
+  take variance across the **batch** per prototype. We now compute the paper's.
+  Its equation is already negated, so **k3 must be positive** (+0.414) to
+  encourage diversity; Table 10's `[-1.5, 0]` would double-negate and suppress
+  it. On the trained bioscan trees the un-negated variance is 2.9e-2 (image)
+  and 8.9e-3 (genetic); a near-zero reading on an *untrained* tree is dead
+  relu, not a bug.
 - **Success rate was never computed during training.** It is the paper's
-  headline number and the thing the whole method is for. What was logged instead
-  was a count of image-only *leaves*, which is not the same and flatters the
-  result -- a leaf can be image-only while sitting behind a genetic ancestor, in
-  which case nothing reaches it without a barcode query. It now rides on
-  `evaluate`'s existing forward pass and prints every epoch.
+  headline number and the thing the method exists for. What was logged instead
+  was a count of image-only *leaves*, which flatters the result -- a leaf can be
+  image-only while sitting behind a genetic ancestor, so nothing reaches it
+  without a barcode query. It now rides on `evaluate`'s existing forward pass
+  and prints every epoch. Cross-check: init reports "all-image paths cover
+  75.54% of samples" and the measured val success rate comes out 74.7%, by
+  different code paths.
 - **Prototype projection was missing.** The paper projects at the end of
   training. `project_prototypes` pins the trained branch's prototypes to their
   strongest real patch; the run reports val/test before and after and writes
-  `model_projected.pt` beside `model.pt`, so the free-vector model survives for
-  resuming.
+  `model_projected.pt` beside `model.pt`.
+
+Table 10's other values, whose signs are not in dispute: cluster `[-1.5, 0]`
+(ours -0.8, and our `+max sim` convention matches), orthogonality
+`1e-5 .. 0.1`, weight decay `1e-5 .. 1.0` (searched, not off), backbone lr
+`1e-5 .. 1e-2`, prototype lr `1e-3 .. 0.1`, add-on lr `1e-4 .. 0.1`. No
+modality-weight lr is listed. Our orthogonality 0.16 sits just above their
+range and our weight decay is 0; both are our own trees' swept values, kept
+deliberately.
 
 Also: `tau` defaults to 3, not 10, for the saturation reason in the step-function
 note above; and `k_for_topk` must stay at whatever the two trees were trained
