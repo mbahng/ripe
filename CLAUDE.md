@@ -527,8 +527,11 @@ with (3 here) -- it is not an ALP-time knob.
 
 ### t=0.9 cannot reach 85%, and why (measured, not argued)
 
-Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7928**. The
-limit is structural and the bound is tight enough to stop tuning against:
+Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7928** val
+hard (best epoch); the finished 120-epoch run ends at **0.7872 val / 0.7906
+test** hard balanced at 56.1% test success rate, 0.7839 / 0.7865 after
+prototype projection. The limit is structural and the bound is tight enough to
+stop tuning against:
 
 | | balanced |
 |---|---|
@@ -560,9 +563,11 @@ What was tried, all at t=0.9:
 
 - **Fresh genetic branch** (random prototypes + add-on over the pretrained
   GeneticCNN trunk): 0.7928, against 0.7865 for the pretrained branch under the
-  old config. Helps slightly. Flat from epoch 13 to 68 while train NLL kept
-  falling 0.247 -> 0.175, so this is overfitting, not slow convergence -- more
-  epochs do not help, despite the standalone tree having needed 480.
+  old config. Helps slightly. Flat from epoch 13 to 119 -- the full 120-epoch
+  run moved 0.7928 -> 0.7902 -- while train NLL kept falling 0.247 -> 0.165.
+  That is overfitting, not slow convergence: more epochs do not help, despite
+  the standalone genetic tree having needed 480. Do not spend another long run
+  on epochs here.
 - **Pretrained genetic branch**, same everything else: 0.7875. Slightly worse.
 - **Trainable image branch** (the only thing that can exceed 0.8371): 0.7800.
   Worse. Note the first attempt at this was invalid -- it applied the genetic
