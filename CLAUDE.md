@@ -525,6 +525,65 @@ Also: `tau` defaults to 3, not 10, for the saturation reason in the step-functio
 note above; and `k_for_topk` must stay at whatever the two trees were trained
 with (3 here) -- it is not an ALP-time knob.
 
+### t=0.9 cannot reach 85%, and why (measured, not argued)
+
+Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7928**. The
+limit is structural and the bound is tight enough to stop tuning against:
+
+| | balanced |
+|---|---|
+| ALP as trained (fresh genetic, ortho 300, modality frozen) | 0.7919 |
+| + optimal leaf relabelling, actual routing | 0.7988 |
+| + perfect genetic routing, image frozen | **0.8371** <- ceiling |
+| target | 0.8500 |
+
+**The bottleneck is routing, not the leaves.** Relabelling every leaf optimally
+against the trained model's own routing buys 0.7 points. 536 leaves are reached
+covering 499 of 506 classes, so leaf capacity is not being wasted either.
+
+**Why the ceiling exists.** Success rate counts samples whose whole path is
+image, so a nonzero success rate forces the root to be image -- the root lies on
+all 1024 paths. Image nodes therefore confine every sample to a subtree before
+any genetic node is consulted, and a subtree with L leaves can emit at most L
+classes. Walking each sample with image routing to its first genetic node,
+granting perfect genetic routing below and an optimal leaf assignment, caps
+t=0.9 at 0.8371. The confinement nodes form an antichain, so the subtrees are
+disjoint and that accounting is sound. By the same computation the ceiling is
+0.8190 at t=0.8, 0.8439 at t=0.95, and only reaches 0.8500 at t=0.99, where
+success has fallen to 22.8%.
+
+**A bound that looks much better is wrong.** Giving every genetic-touching
+sample its true label yields 0.9452, but that implicitly lets one leaf emit
+many classes. A leaf emits exactly one. Do not use it.
+
+What was tried, all at t=0.9:
+
+- **Fresh genetic branch** (random prototypes + add-on over the pretrained
+  GeneticCNN trunk): 0.7928, against 0.7865 for the pretrained branch under the
+  old config. Helps slightly. Flat from epoch 13 to 68 while train NLL kept
+  falling 0.247 -> 0.175, so this is overfitting, not slow convergence -- more
+  epochs do not help, despite the standalone tree having needed 480.
+- **Pretrained genetic branch**, same everything else: 0.7875. Slightly worse.
+- **Trainable image branch** (the only thing that can exceed 0.8371): 0.7800.
+  Worse. Note the first attempt at this was invalid -- it applied the genetic
+  tree's orthogonality coefficient of 300 to the image prototypes, which were
+  trained at 0.163, roughly 1800x too strong. The 0.7800 is from the rerun with
+  per-branch coefficients.
+- **Freezing the modality weights** is worth ~1.4 points and should be the
+  default when the threshold assignment is what you want to keep: released at
+  epoch 20, genetic nodes drained 57.3% -> 43.8%, success rose 55.3% -> 71.3%
+  and accuracy fell 0.7927 -> 0.7789.
+
+**Orthogonality is per branch and must match the branch.** The genetic tree was
+trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the
+image tree at 0.163 (1023 in 512). The ALP configs had been running the genetic
+branch at 0.16. `loss.orthogonality` applies to genetic,
+`loss.orthogonality_image` to image.
+
+To actually reach 0.85 the image tree has to route better -- its own balanced
+accuracy on the samples it keeps is 0.5841. That means a stronger image
+ProtoTree, not more ALP tuning. Only the resnet34 one (0.7777) is staged.
+
 ### Per-sample deferral: a frontier, but not ALP
 
 Deferring *per sample* -- run the image tree, send the least-confident fraction
