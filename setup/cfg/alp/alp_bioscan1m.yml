@@ -1,3 +1,14 @@
+# ALP on BIOSCAN-1M, with the loss as the paper states it:
+#   l_total = l_CE + k1 l_cluster + k2 l_ortho + k3 l_var + k4 l_wd + k5 l_routing
+# Differences from the earlier runs in this repo, all deliberate:
+#   - l_var is the paper's: variance across prototypes at each spatial position,
+#     already negated, so the coefficient is now POSITIVE (was -0.414 against a
+#     positive across-the-batch variance; same intent, opposite sign convention).
+#   - modality_depth is 0. The depth-aware regulariser is not in the paper, and
+#     it bought zero accuracy when it was tried (genetic nodes moved, accuracy
+#     did not).
+#   - tau is 3, not 10. d sigma/dm is 4.5e-5 at m=10 against 4.5e-2 at m=3, so
+#     tau=10 freezes the modality weights at whatever the threshold assigned.
 name: alp_bioscan1m
 seed: 0
 n_gpus: 1
@@ -7,12 +18,17 @@ image_tree:
 genetic_tree:
   config: saved/backbones/prototree_gen_bioscan1m_1024/cfg.yml
   checkpoint: saved/backbones/prototree_gen_bioscan1m_1024/model.pt
+base_modality: image
 modality_threshold: null
-tau: 10.0
+tau: 3.0
 init_split: val
 init_batches: null
-epochs: 30
+epochs: 50
+modality_warmup_epochs: 0
+# k4. Zero because both unimodal trees were trained at zero; the paper lists the
+# term but the ProtoTree reference defaults it off too.
 weight_decay: 0.0
+project: true
 lr:
   backbone: 7.0e-05
   addon: 0.00016
@@ -21,28 +37,27 @@ lr:
 loss:
   nll: 1.0
   cluster: -0.8
-  variability: -0.41
+  variability: 0.41389478344752184
   orthogonality: 0.16
   routing: 1.0
-  modality_depth: 1.0
+  modality_depth: 0.0
 dataset_override:
   train:
     batch_size: 48
-    num_workers: 8
-    persistent_workers: true
+    num_workers: 4
+    persistent_workers: false
     pin_memory: true
     subsample: 1.0
     shuffle: true
   val:
     batch_size: 96
-    num_workers: 8
-    persistent_workers: true
+    num_workers: 4
+    persistent_workers: false
     pin_memory: true
     subsample: 1.0
   test:
     batch_size: 96
-    num_workers: 8
-    persistent_workers: true
+    num_workers: 4
+    persistent_workers: false
     pin_memory: true
     subsample: 1.0
-modality_depth_discount: 0.5
