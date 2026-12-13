@@ -536,8 +536,8 @@ class ProtoTree(nn.Module):
     x = self.add_on_layers(x)            # (B, D, H, W)
     return x, self.prototype_activations(x)
 
-  def hard_routing_predictions(self, info: Dict) -> Tensor:
-    """Argmax class of the single leaf each sample reaches when routed hard.
+  def hard_routing_leaves(self, info: Dict) -> Tensor:
+    """Index of the single leaf each sample reaches when routed hard.
 
     A branch's routing probability does not depend on how its siblings were routed, so
     the hard path can be read off the ps values a soft forward already produced -- same
@@ -563,8 +563,14 @@ class ProtoTree(nn.Module):
       if torch.equal(nxt, current):
         break      # every sample has reached a leaf
       current = nxt
+    return current
 
-    predictions = torch.zeros(batch_size, dtype=torch.long, device=device)
+  def hard_routing_predictions(self, info: Dict) -> Tensor:
+    """Argmax class of the single leaf each sample reaches when routed hard."""
+    current = self.hard_routing_leaves(info)
+    nodes = self.nodes_by_index
+    batch_size = current.shape[0]
+    predictions = torch.zeros(batch_size, dtype=torch.long, device=current.device)
     for leaf_index in current.unique().tolist():
       predictions[current == leaf_index] = int(nodes[leaf_index].distribution().argmax())
     return predictions

@@ -67,18 +67,50 @@ class MultiModalProtoTree(nn.Module):
     features = tree.add_on_layers(tree.backbone(x))
     return tree.reduce_activations(tree.prototype_activations(features))
 
-  def combined_similarities(self, img: torch.Tensor, gen: torch.Tensor) -> torch.Tensor:
-    s_img = self._similarities(self.img_tree, img)
-    s_gen = self._similarities(self.gen_tree, gen)
+  def _activation_map(self, tree: ProtoTree, x: torch.Tensor) -> torch.Tensor:
+    """(B, P, H, W) prototype activation map for one modality -- g1 . f(x)."""
+    return tree.prototype_activations(tree.add_on_layers(tree.backbone(x)))
+
+  def combined_similarities(self, img: torch.Tensor, gen: torch.Tensor,
+                            maps: Optional[dict] = None) -> torch.Tensor:
+    # Keep the pre-reduction maps when asked: the paper's variability loss is
+    # defined on g1 . f(x), not on the reduced per-prototype similarity, and
+    # recomputing them would mean a second forward pass through both trunks.
+    a_img = self._activation_map(self.img_tree, img)
+    a_gen = self._activation_map(self.gen_tree, gen)
+    if maps is not None:
+      maps["img"], maps["gen"] = a_img, a_gen
+    s_img = self.img_tree.reduce_activations(a_img)
+    s_gen = self.gen_tree.reduce_activations(a_gen)
     # sigma(m) weights genetic; see the module docstring on the sign convention.
     w_gen = torch.sigmoid(self.modality_weights).unsqueeze(0)       # (1, P)
     return w_gen * s_gen + (1.0 - w_gen) * s_img
 
+  @staticmethod
+  def variability_loss(activation_map: torch.Tensor) -> torch.Tensor:
+    """The paper's l_var: minus the mean, over spatial positions, of the
+    variance across the P prototypes at that position.
+
+        l_var = -(1/H''W'') sum_h sum_w V[(g1 . f(x))_{h,w}]
+
+    V is taken over the P entries at a single location, so this rewards the
+    prototypes *disagreeing* with each other patch by patch. Note this is not
+    what either this repo's ProtoTreeTrainer or protopnext-image-genetic's
+    VariabilityLoss computes -- both take the variance across the *batch* for
+    each prototype and average over prototypes, which is a different quantity.
+    The sign is already negative, so its coefficient should be positive.
+    """
+    return -activation_map.var(dim=1).mean()
+
   def forward(self, img: torch.Tensor, gen: torch.Tensor,
-              hard_routing: bool = False) -> Tuple[torch.Tensor, Dict]:
-    similarities = self.combined_similarities(img, gen)
+              hard_routing: bool = False,
+              want_maps: bool = False) -> Tuple[torch.Tensor, Dict]:
+    maps = {} if want_maps else None
+    similarities = self.combined_similarities(img, gen, maps)
     logits, info = self.img_tree.route_similarities(similarities, hard_routing)
     info["modality_gen_weight"] = torch.sigmoid(self.modality_weights).detach()
+    if want_maps:
+      info["activation_maps"] = maps
     return logits, info
 
   def hard_routing_predictions(self, info: Dict) -> torch.Tensor:
@@ -161,24 +193,9 @@ def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = 
       break
     x, y = batch[key].to(device), batch["y"].to(device)
     _, info = tree(x)
-    ps = info["ps"]
 
-    # Same greedy walk hard_routing_predictions does, but we keep the leaf each
-    # sample reaches rather than only its predicted class.
-    current = torch.zeros(y.shape[0], dtype=torch.long, device=device)
-    for _ in range(tree.tree_depth):
-      nxt = current.clone()
-      for node_index in current.unique().tolist():
-        node = nodes[node_index]
-        if not isinstance(node, ProtoTree.Branch):
-          continue
-        here = current == node_index
-        go_right = ps[node_index].squeeze(1) > 0.5
-        nxt[here & go_right] = node.right.index
-        nxt[here & ~go_right] = node.left.index
-      if torch.equal(nxt, current):
-        break
-      current = nxt
+    # The leaf each sample reaches, rather than only its predicted class.
+    current = tree.hard_routing_leaves(info)
 
     for leaf_index in current.unique().tolist():
       mask = current == leaf_index
@@ -330,3 +347,18 @@ class DepthWeightedModalityCost(nn.Module):
   def cost(self, modality_weights: torch.Tensor) -> float:
     """The same quantity as a plain float, for logging."""
     return float(self(modality_weights))
+
+
+
+def image_only_leaves(alp) -> set:
+  """Leaves whose entire root-to-leaf path reads the image modality.
+
+  A sample that lands in one of these has been classified without a barcode
+  query -- reaching them is what the paper's success rate counts. Counting
+  image-only *nodes* instead would flatter the result, since a node can be
+  image while sitting behind a genetic ancestor.
+  """
+  gen_nodes = {i for i in range(alp.num_branches)
+               if float(torch.sigmoid(alp.modality_weights[i]).detach()) > 0.5}
+  return {leaf for leaf, path in leaf_paths(alp.img_tree).items()
+          if path and not (set(path) & gen_nodes)}

@@ -33,7 +33,7 @@ from tqdm import tqdm
 from src.dataset import init_dataset
 from src.model.alp import (DepthWeightedModalityCost, MultiModalProtoTree,
                            initialize_leaf_distributions, initialize_modality_weights,
-                           leaf_accuracy, leaf_paths)
+                           leaf_accuracy, leaf_paths, image_only_leaves)
 from src.model.prototree import ProtoTree
 
 
@@ -60,19 +60,65 @@ def build_tree(spec):
 
 @torch.no_grad()
 def evaluate(alp, loader, device, num_classes, desc, base_key="x", other_key="gen"):
-  """Hard-routed and soft balanced accuracy over a split."""
+  """Hard-routed and soft balanced accuracy over a split, plus success rate.
+
+  success_rate is the paper's headline number: the fraction of samples whose
+  hard-routed path never touches a genetic node, i.e. that were classified from
+  the image alone. It rides along on the same forward pass as the accuracies,
+  since the hard-routed leaf is already computed for the predictions.
+  """
   alp.eval()
+  free_leaves = image_only_leaves(alp)
   hard_pred, soft_pred, ys = [], [], []
+  free = total = 0
   for batch in tqdm(loader, desc=desc, leave=False):
     base, other, y = (batch[base_key].to(device), batch[other_key].to(device),
                       batch["y"].to(device))
     logits, info = alp(base, other)
     soft_pred.append(logits.argmax(1))
-    hard_pred.append(alp.hard_routing_predictions(info))
+    leaves = alp.img_tree.hard_routing_leaves(info)
+    hard_pred.append(alp.img_tree.hard_routing_predictions(info))
+    free += int(sum((leaves == l).sum() for l in free_leaves)) if free_leaves else 0
+    total += y.shape[0]
     ys.append(y)
   hard_pred, soft_pred, ys = torch.cat(hard_pred), torch.cat(soft_pred), torch.cat(ys)
   return {"balanced_accuracy": balanced_accuracy(soft_pred, ys, num_classes),
-          "hard_balanced_accuracy": balanced_accuracy(hard_pred, ys, num_classes)}
+          "hard_balanced_accuracy": balanced_accuracy(hard_pred, ys, num_classes),
+          "success_rate": free / max(1, total)}
+
+
+@torch.no_grad()
+def project_prototypes(tree, loader, device, key, desc="push"):
+  """Pin every prototype of one branch to the latent patch that activates it most.
+
+  The paper performs prototype projection at the end of training; this is that
+  step for the branch ALP actually trains. Only that branch needs it -- the
+  frozen branch's prototypes never moved from the checkpoint.
+
+  Unlike ProtoPNet there is no class restriction: a tree prototype belongs to a
+  branch, not a class, so it takes the strongest patch anywhere in the set.
+  Projection happens in place and is destructive, so the caller should evaluate
+  before and after to see how much accuracy survives being pinned to real data.
+  """
+  tree.eval()
+  n = tree.prototype_vectors.shape[0]
+  best_act = torch.full((n,), -float("inf"), device=device)
+  best_patch = torch.zeros(n, tree.prototype_vectors.shape[1], device=device)
+  ids = torch.arange(n, device=device)
+
+  for batch in tqdm(loader, desc=desc, leave=False):
+    features, activations = tree.push_forward(batch[key].to(device))
+    per_image_max, per_image_patch = activations.flatten(2).max(dim=2)   # (B, P)
+    batch_max, batch_img = per_image_max.max(dim=0)                      # (P,)
+    improved = batch_max > best_act
+    if not improved.any():
+      continue
+    patch_index = per_image_patch[batch_img, ids]
+    patches = features.flatten(2)[batch_img, :, patch_index]             # (P, D)
+    best_patch = torch.where(improved[:, None], patches, best_patch)
+    best_act = torch.where(improved, batch_max, best_act)
+
+  tree.prototype_vectors.data.copy_(best_patch.reshape(tree.prototype_vectors.shape))
 
 
 def main():
@@ -86,6 +132,9 @@ def main():
 
   savedir = os.path.join("saved", cfg["name"])
   os.makedirs(savedir, exist_ok=True)
+  # The configs are generated per t value and not all kept, so a run directory
+  # that does not carry its own config is not reproducible from itself.
+  yaml.safe_dump(cfg, open(os.path.join(savedir, "cfg.yml"), "w"), sort_keys=False)
 
   img_tree, img_cfg = build_tree(cfg["image_tree"])
   gen_tree, _ = build_tree(cfg["genetic_tree"])
@@ -205,16 +254,23 @@ def main():
     for batch in tqdm(loaders["train"], desc=f"epoch {epoch}", leave=False):
       base, other, y = (batch[base_key].to(device), batch[other_key].to(device),
                         batch["y"].to(device))
-      logits, info = alp(base, other)
+      logits, info = alp(base, other, want_maps=True)
       similarity = info["similarity_score_to_each_prototype"]
 
+      # l_total = l_CE + k1 l_cluster + k2 l_ortho + k3 l_var + k4 l_wd + k5 l_routing
+      # (weight decay is k4, applied through AdamW rather than as a term here).
       nll = F.nll_loss(logits, y)
-      # cluster and variability are taken on the combined similarity, because
-      # that is what the tree actually routes on; orthogonality is taken on the
-      # genetic prototypes only, since the image ones are frozen and contribute
-      # a constant.
+      # cluster is on the combined similarity, because that is what the tree
+      # routes on; orthogonality on the genetic prototypes only, since the image
+      # ones are frozen and contribute a constant gradient.
       cluster = torch.mean(torch.max(similarity, dim=1)[0])
-      variability = torch.var(similarity, dim=0).mean()
+      # The paper's l_var: variance across the P prototypes at each spatial
+      # position of g1 . f(x), averaged over positions, negated. Taken on the
+      # branch being trained. Note this differs from what this repo's
+      # ProtoTreeTrainer and the reference both compute (variance across the
+      # batch per prototype).
+      # gen_tree is always the trainable branch, whichever modality it holds.
+      variability = alp.variability_loss(info["activation_maps"]["gen"])
       protos = alp.gen_tree.prototype_vectors.reshape(
           alp.gen_tree.prototype_vectors.shape[0], -1)
       protos = F.normalize(protos, p=2, dim=-1)
@@ -249,6 +305,7 @@ def main():
     history.append(metrics)
     print(f"epoch {epoch:3d}  val_hard {metrics['hard_balanced_accuracy']:.4f}  "
           f"val_soft {metrics['balanced_accuracy']:.4f}  nll {metrics['nll']:.3f}  "
+          f"success {metrics['success_rate']*100:.1f}%  "
           f"gen_nodes {metrics['genetic_node_fraction']*100:.1f}%  "
           f"depthcost {metrics['depth_cost']:.3f}  "
           f"{metrics['time']:.0f}s", flush=True)
@@ -264,9 +321,8 @@ def main():
            "genetic_node_fraction": alp.genetic_node_fraction()}
   paths = leaf_paths(alp.img_tree)
   gen_nodes = {i for i in range(alp.num_branches)
-               if float(torch.sigmoid(alp.modality_weights[i])) > 0.5}
-  image_only_leaves = sum(1 for p in paths.values() if p and not (set(p) & gen_nodes))
-  final["image_only_leaves"] = image_only_leaves
+               if float(torch.sigmoid(alp.modality_weights[i]).detach()) > 0.5}
+  final["image_only_leaves"] = len(image_only_leaves(alp))
   final["leaves"] = len(paths)
   final["depth_cost"] = depth_cost.cost(alp.modality_weights)
   # Mean depth of the first genetic node on paths that use one -- the directly
@@ -278,6 +334,23 @@ def main():
   print(json.dumps(final, indent=1))
   json.dump(final, open(os.path.join(savedir, "final.json"), "w"), indent=1)
   torch.save(alp.state_dict(), os.path.join(savedir, "model.pt"))
+
+  # -- prototype projection --------------------------------------------------
+  # Saved separately from model.pt above, so the unprojected model survives: the
+  # projected tree is the interpretable artefact, but the free-vector one is
+  # what any further training would have to resume from.
+  if cfg.get("project", True):
+    print("\nprojecting the trained branch's prototypes onto real patches...")
+    project_prototypes(alp.gen_tree, loaders["train"], device, other_key)
+    projected = {
+        "val": evaluate(alp, loaders["val"], device, num_classes, "val",
+                        base_key, other_key),
+        "test": evaluate(alp, loaders["test"], device, num_classes, "test",
+                         base_key, other_key)}
+    final["projected"] = projected
+    print(json.dumps(projected, indent=1))
+    json.dump(final, open(os.path.join(savedir, "final.json"), "w"), indent=1)
+    torch.save(alp.state_dict(), os.path.join(savedir, "model_projected.pt"))
 
 
 @torch.no_grad()
