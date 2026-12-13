@@ -455,6 +455,44 @@ reuses BIOSCAN-1M's own `split` column, so it is not a 60/20/20 re-split; and
 `analysis/leaf_accuracies.py:272` comments that the test set is 4478 samples,
 against the paper's 8,200.
 
+### The paper's loss, where the code diverged from it (`Multimodal_ProtoTree.pdf`)
+
+`l_total = l_CE + k1 l_cluster + k2 l_ortho + k3 l_var + k4 l_wd + k5 l_routing`.
+`sigma(m_n)` weights **genetic**, which is this repo's convention and the
+opposite of the reference code's. The `m_n = tau ... m_n = tau` typo in the
+threshold rule is in the published paper. There is **no depth-dependent
+regulariser** in the final paper -- the one in `DepthWeightedModalityCost` was
+an idea of ours, it works exactly as designed, and it buys zero accuracy, so its
+coefficient now defaults to 0.
+
+Three things the code got wrong, fixed in `a2606ba`:
+
+- **`l_var` was a different quantity.** The paper's is
+  `-(1/H''W'') sum_h sum_w V[(g1 . f(x))_{h,w}]` -- variance across the **P
+  prototypes at one spatial position**, averaged over positions, rewarding the
+  prototypes disagreeing patch by patch. This repo's `ProtoTreeTrainer` and the
+  reference's `VariabilityLoss` both take variance across the **batch** per
+  prototype instead, and `train_alp.py` inherited that. The paper's form is
+  already negated, so **its coefficient is positive** where the old one was
+  negative. On the trained bioscan trees it sits at 2.9e-2 (image) and 8.9e-3
+  (genetic); a near-zero reading on an untrained tree is just dead relu, not a
+  bug.
+- **Success rate was never computed during training.** It is the paper's
+  headline number and the thing the whole method is for. What was logged instead
+  was a count of image-only *leaves*, which is not the same and flatters the
+  result -- a leaf can be image-only while sitting behind a genetic ancestor, in
+  which case nothing reaches it without a barcode query. It now rides on
+  `evaluate`'s existing forward pass and prints every epoch.
+- **Prototype projection was missing.** The paper projects at the end of
+  training. `project_prototypes` pins the trained branch's prototypes to their
+  strongest real patch; the run reports val/test before and after and writes
+  `model_projected.pt` beside `model.pt`, so the free-vector model survives for
+  resuming.
+
+Also: `tau` defaults to 3, not 10, for the saturation reason in the step-function
+note above; and `k_for_topk` must stay at whatever the two trees were trained
+with (3 here) -- it is not an ALP-time knob.
+
 ### Per-sample deferral: a frontier, but not ALP
 
 Deferring *per sample* -- run the image tree, send the least-confident fraction
