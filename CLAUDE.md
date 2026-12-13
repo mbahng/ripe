@@ -505,8 +505,10 @@ Recorded as a negative result for ALP, not a solution: it is a two-model
 cascade, not a multimodal tree, and it abandons the property ALP exists for --
 one tree whose per-node modality you can read off -- since a deferred specimen
 is explained by the genetic tree alone and a kept one by the image tree alone.
-Superseded in any case by `base_modality: genetic` above, which reaches
-comparable accuracy inside a single ALP tree.
+(An earlier version of this note said `base_modality: genetic` superseded it.
+It does not -- that configuration has a 0% success rate, as the section above
+records. Nothing supersedes this; it remains the frontier we have not matched
+inside a single ALP tree.)
 
 A learned gate does **not** beat plain `maxprob` here: logistic regression and
 gradient boosting over routing margins, per-leaf historical accuracy, entropy
