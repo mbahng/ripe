@@ -371,14 +371,21 @@ top levels image (emergent from the threshold init -- a node is image if it lies
 on *any* high-accuracy path, and the root lies on all of them), every sample is
 image-routed through the consequential splits and no mixture helps.
 
-**The frozen branch wins by default.** `train_alp.py` freezes `img_tree`'s trunk,
-add-on layers and prototypes and trains `gen_tree`'s. The frozen branch is
-already optimal for the nodes it is being asked about, while the trainable one
-starts mismatched, so the NLL gradient on `m_n` prefers the frozen modality at
-nearly every node. This is why nothing on the training side moved it: t from 0.5
-to 0.9, tau 10 to 2, 30 to 500 epochs, and a 150-epoch modality warm-up all left
-it at 0.775-0.786, and the weights still collapsed 28.5% -> 4.1% (t=0.5) and
-57.3% -> 27.6% (t=0.9) within one epoch of unfreezing.
+**The modality weights drift off the threshold's assignment, and the assignment
+is where the accuracy lives.** ALP does not make either modality better; it
+*selects* which samples image can handle. The all-image paths are exactly the
+leaves whose val accuracy already cleared `t`, so routing those samples on image
+and everything else on genetic lifts accuracy without image improving at all.
+Anything that moves `m_n` away from the initial assignment destroys that
+selection. Ours moved because the polarization coefficient was 0.1-1.0 with a
+modality lr of 1e-2; the reference leaves polarization at **0.0** (click
+default) and trains only 50 epochs, so at sigma(+-10) -- gradient 4.5e-5 -- its
+weights are nominally trainable but practically frozen. Freezing them outright
+reproduces that regime.
+
+An earlier version of this note blamed "the frozen branch wins by default".
+That is wrong: groups A-C and D both collapse toward *image*, which is frozen in
+A-C and trainable in D, so frozenness is not the discriminator.
 
 **Do not explain this by topology.** An earlier version of this note claimed the
 genetic prototypes could not reproduce "the image tree's splits" because the
@@ -388,14 +395,19 @@ root-to-leaf paths, same `_out_map` -- because `_init_tree` is deterministic
 given depth. There is only one topology. The asymmetry is entirely about which
 branch is frozen and what the threshold measures.
 
-**The fix is to make the strong model the base.** Pass the trees in the opposite
-roles (`base_modality: genetic`), so the *genetic* branch is frozen and the image
-branch trains, and the threshold measures per-leaf accuracy of the genetic tree
-("keep genetic where genetic is already good") rather than of the image tree.
-At t=0.9 that keeps 541 of 1023 nodes genetic and reaches **0.8993 val hard with
-52.9% genetic nodes** -- against 0.7766 for the image tree and 0.8958 for the
-genetic tree -- i.e. genetic-level accuracy with 47% of decisions made on images.
-Same architecture, same per-node modality weight, same threshold init.
+**`base_modality: genetic` is NOT the method -- do not use it.** It exists, and
+it posts high accuracy (0.8993 val hard at t=0.9), but the headline number is
+meaningless: its **success rate is 0%**. Measured on all of t in
+{0, 0.5, 0.9, 0.95, 0.98, 0.99}, *not one test sample* is classified without
+genetic data. With genetic as the base the threshold keeps genetic where genetic
+is good, and since the root lies on all 1024 paths the root is always genetic,
+so every sample queries the barcode at depth 0. t=0.5 scoring exactly 0.9029 is
+the giveaway -- it *is* the genetic tree. Counting image-only *leaves* (552/1024
+there) hides this; always report the fraction of **samples** whose hard path
+contains no genetic node.
+
+The real method is image-base: sigma(m) weights image, and the threshold
+measures the **image** tree's per-leaf val accuracy.
 
 `base_modality` is a real flag, not just a config swap: `MultiModalProtoTree.
 forward` routes its first argument through `img_tree`, so exchanging the trees
@@ -404,6 +416,44 @@ batch tensors with them, and `leaf_accuracy` takes a matching `key`.
 
 Endpoints still behave: because the topology is shared, `t=0` reproduces the
 base tree exactly and `t=1` the substituting tree exactly, in either direction.
+
+### The reference ALP recipe (audited against protopnext-image-genetic)
+
+`protopnet/train_multi_prototree.py`. Verified against the code, not the paper:
+
+- **Only three things train**: the genetic add-on layers, the genetic prototype
+  tensors, and the 1023 modality weights. **No backbone trains at all** --
+  `backbone_layers_override_lr=([], ...)` leaves the backbone param group empty
+  (`models/prototree.py:646`), so even the genetic trunk is never updated. This
+  is a bug in their code, not a choice, but it is what produced the results.
+- **50 epochs total** (15 warm + 35 joint, `phase_multiplier` 1). No last-only,
+  prune or project phase -- they are constructed and commented out of the list.
+  LR milestones are disabled, so `lr_step_gamma` does nothing.
+- `k_for_topk: 1`, batch size hard-coded 128 (`--batch-size` is ignored).
+- Per-branch architecture is hard-coded and ignores the CLI: image
+  `latent_dim_multiplier_exp 0` + **0** add-on layers; genetic `exp 2` (256 ch)
+  + **3** add-on layers. Backbones `resnet50[pretraining=inaturalist]` and
+  `genconv`.
+- Coefficients, **click defaults** (these win for CLI runs and differ from the
+  python signature): cluster -0.8, variability **-0.1**, orthogonality **1.0**,
+  modality_polarization **0.0**. The sweep driver calls `run(**params)` directly
+  and so gets the python defaults instead (0.0 / 0.0 / 0.01) -- check which path
+  a number came from before trusting it.
+- **Success rate** is computed post hoc, not during training: the fraction of
+  test samples whose hard-routed path has **all 10** nodes with sigma(m) > 0.5
+  (`analysis/leaf_accuracies.py:270-273`). The in-training `all_image_path_ratio`
+  is dead code -- its guard tests a dict key that `ProtoPNet.forward` has already
+  flattened away.
+- `analysis/filter.py` reports a variable named `balanced_accuracy` that is
+  **plain** accuracy (`total_correct / total_samples`), while
+  `analysis/leaf_accuracies.py` uses sklearn's balanced accuracy. Numbers from
+  the two are not comparable.
+
+Two paper claims the code does not support: the split file
+`full_species_6_2_2_516_42` encodes *minimum per-species counts* 6/2/2 and
+reuses BIOSCAN-1M's own `split` column, so it is not a 60/20/20 re-split; and
+`analysis/leaf_accuracies.py:272` comments that the test set is 4478 samples,
+against the paper's 8,200.
 
 ### Per-sample deferral: a frontier, but not ALP
 
