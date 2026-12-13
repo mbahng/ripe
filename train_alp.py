@@ -246,6 +246,14 @@ def main():
       print(f"epoch {epoch}: unfreezing modality weights "
             f"(genetic nodes {alp.genetic_node_fraction()*100:.1f}%)", flush=True)
     alp.train()
+    # requires_grad=False does NOT freeze BatchNorm: running_mean/running_var
+    # are buffers, updated on every forward in train mode regardless of the
+    # optimizer. Leaving the frozen image trunk in train mode drifted all 144
+    # of its BN buffers over 50 epochs (max delta 2.93 in running_var), so the
+    # tree whose per-leaf accuracy the threshold measured at epoch 0 was not
+    # the tree being routed through by epoch 50. Measured cost was small
+    # (-0.0005 balanced accuracy) but it is still the wrong model.
+    alp.img_tree.eval()
     old_leaf_dist = alp.img_tree.leaf_distribution_snapshot()
     num_batches = len(loaders["train"])
     started = time.time()
