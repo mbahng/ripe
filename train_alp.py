@@ -48,11 +48,30 @@ def balanced_accuracy(predictions, targets, num_classes):
 
 
 def build_tree(spec):
-  """Construct a ProtoTree from a saved run's cfg and load its weights."""
+  """Construct a ProtoTree from a saved run's cfg and load its weights.
+
+  With random_init, the prototypes and add-on layers are left at their fresh
+  initialisation and only the trunk is loaded, from the cfg's own
+  backbone_checkpoint. That is exactly how the standalone tree was built before
+  it was trained, so it is a genuine restart of the prototype layer rather than
+  a restart of everything.
+
+  The motivation is that a *trained* branch's prototypes are specialised to the
+  splits they made in their own tree. Dropped into the fused tree, node n is
+  asked to make a different split -- the samples reaching it have been routed
+  by image nodes above -- so a trained prototype starts anchored to the wrong
+  job, and the question is whether it can move or only drag.
+  """
   cfg = yaml.safe_load(open(spec["config"]))
-  model_cfg = {k: v for k, v in cfg["run"]["model"].items()
-               if k not in ("name", "checkpoint", "backbone_checkpoint")}
+  strip = {"name", "checkpoint"}
+  if not spec.get("random_init"):
+    strip.add("backbone_checkpoint")
+  model_cfg = {k: v for k, v in cfg["run"]["model"].items() if k not in strip}
   tree = ProtoTree(**model_cfg)
+  if spec.get("random_init"):
+    print(f"  fresh prototypes + add-on layers; trunk only from "
+          f"{cfg['run']['model'].get('backbone_checkpoint') or 'scratch'}")
+    return tree, cfg
   state = torch.load(spec["checkpoint"], map_location="cpu", weights_only=True)
   tree.load_state_dict(state, strict=True)
   return tree, cfg
@@ -193,17 +212,36 @@ def main():
 
   tau = float(cfg.get("tau", 10.0))
   summary = initialize_modality_weights(alp, stats, threshold, tau)
-  swapped = initialize_leaf_distributions(alp, stats, threshold)
+  # Seeding a leaf from the genetic tree only means something if that tree was
+  # trained; a fresh one's leaves are all zeros, so copying them would discard
+  # the image tree's leaf for no gain. The derivative-free update refits them
+  # from the data either way.
+  seed_leaves = cfg.get("seed_leaves", not cfg["genetic_tree"].get("random_init"))
+  swapped = initialize_leaf_distributions(alp, stats, threshold) if seed_leaves else 0
+  if not seed_leaves:
+    print("  leaf seeding skipped (genetic tree is randomly initialised)")
   print(f"  {summary['high_accuracy_leaves']} leaves above threshold -> "
         f"{summary['image_nodes']} image nodes, {summary['genetic_nodes']} genetic nodes")
   print(f"  all-image paths cover {summary['all_image_path_fraction']*100:.2f}% of samples")
   print(f"  {swapped} leaves seeded from the genetic tree")
 
   # -- freeze the image side -------------------------------------------------
-  for module in (alp.img_tree.backbone, alp.img_tree.add_on_layers):
-    for p in module.parameters():
-      p.requires_grad = False
-  alp.img_tree.prototype_vectors.requires_grad = False
+  # The paper freezes the image branch and trains only the genetic one. That is
+  # also what caps accuracy: with image routing fixed, the image nodes near the
+  # root confine every sample to a subtree before any genetic node is reached,
+  # and no genetic quality below can recover the per-class recall lost there.
+  # Measured ceiling at t=0.9 is 0.8371 balanced even granting perfect genetic
+  # routing and an optimal leaf assignment. freeze_image: false lifts that bound
+  # by letting the image prototypes adapt to the splits the fused tree needs --
+  # a deliberate departure from the paper, for when accuracy is the objective.
+  freeze_image = bool(cfg.get("freeze_image", True))
+  if freeze_image:
+    for module in (alp.img_tree.backbone, alp.img_tree.add_on_layers):
+      for p in module.parameters():
+        p.requires_grad = False
+    alp.img_tree.prototype_vectors.requires_grad = False
+  else:
+    print("image branch is TRAINABLE (freeze_image: false)")
   trainable = [p for p in alp.parameters() if p.requires_grad]
   print(f"\ntrainable tensors: {len(trainable)} "
         f"({sum(p.numel() for p in trainable)/1e6:.2f}M params)")
@@ -222,12 +260,25 @@ def main():
     alp.modality_weights.requires_grad_(False)
     print(f"modality weights frozen for the first {modality_warmup} epochs")
 
-  opt = torch.optim.AdamW([
+  groups = [
       {"params": alp.gen_tree.backbone.parameters(), "lr": float(cfg["lr"]["backbone"])},
       {"params": alp.gen_tree.add_on_layers.parameters(), "lr": float(cfg["lr"]["addon"])},
       {"params": [alp.gen_tree.prototype_vectors], "lr": float(cfg["lr"]["prototype"])},
       {"params": [alp.modality_weights], "lr": float(cfg["lr"]["modality"])},
-  ], weight_decay=float(cfg.get("weight_decay", 0.0)))
+  ]
+  if not freeze_image:
+    # Separate, smaller rates: this trunk is already trained, and the point is
+    # to let its splits adapt, not to retrain it from scratch.
+    ilr = cfg.get("image_lr", {})
+    groups += [
+        {"params": alp.img_tree.backbone.parameters(),
+         "lr": float(ilr.get("backbone", cfg["lr"]["backbone"]))},
+        {"params": alp.img_tree.add_on_layers.parameters(),
+         "lr": float(ilr.get("addon", cfg["lr"]["addon"]))},
+        {"params": [alp.img_tree.prototype_vectors],
+         "lr": float(ilr.get("prototype", cfg["lr"]["prototype"]))},
+    ]
+  opt = torch.optim.AdamW(groups, weight_decay=float(cfg.get("weight_decay", 0.0)))
 
   coef = cfg["loss"]
   # Depth-aware modality cost: expected genetic nodes on a random root-to-leaf
@@ -253,7 +304,8 @@ def main():
     # tree whose per-leaf accuracy the threshold measured at epoch 0 was not
     # the tree being routed through by epoch 50. Measured cost was small
     # (-0.0005 balanced accuracy) but it is still the wrong model.
-    alp.img_tree.eval()
+    if freeze_image:
+      alp.img_tree.eval()
     old_leaf_dist = alp.img_tree.leaf_distribution_snapshot()
     num_batches = len(loaders["train"])
     started = time.time()
@@ -279,19 +331,34 @@ def main():
       # batch per prototype).
       # gen_tree is always the trainable branch, whichever modality it holds.
       variability = alp.variability_loss(info["activation_maps"]["gen"])
-      protos = alp.gen_tree.prototype_vectors.reshape(
-          alp.gen_tree.prototype_vectors.shape[0], -1)
-      protos = F.normalize(protos, p=2, dim=-1)
-      gram = protos @ protos.t()
-      gram = gram - torch.eye(gram.shape[0], device=gram.device)
-      n = gram.shape[0]
-      orthogonality = torch.norm(gram, p=2) / (n * (n - 1))
+      # Per branch, then summed: the two trees have different prototype
+      # channel counts (1024 genetic, 512 image), so they cannot be stacked,
+      # and orthogonality is a within-branch property anyway.
+      def _ortho(vectors):
+        protos = F.normalize(vectors.reshape(vectors.shape[0], -1), p=2, dim=-1)
+        gram = protos @ protos.t()
+        gram = gram - torch.eye(gram.shape[0], device=gram.device)
+        n = gram.shape[0]
+        return torch.norm(gram, p=2) / (n * (n - 1))
+
+      # Separate coefficients per branch, because the right value depends on
+      # how many prototypes share how many latent dimensions. The genetic tree
+      # was trained at 300 (1023 prototypes in 1024 dims; without it they
+      # collapse) and the image tree at 0.163 (1023 in 512). Applying the
+      # genetic value to the image prototypes destroys them -- that is what
+      # sank the first trainable-image run.
+      orthogonality = float(coef.get("orthogonality", 0.0)) * _ortho(
+          alp.gen_tree.prototype_vectors)
+      if not freeze_image:
+        orthogonality = orthogonality + float(
+            coef.get("orthogonality_image", 0.0)) * _ortho(
+                alp.img_tree.prototype_vectors)
       routing = alp.modality_polarization_loss()
 
       total = (float(coef.get("nll", 1.0)) * nll
                + float(coef.get("cluster", 0.0)) * cluster
                + float(coef.get("variability", 0.0)) * variability
-               + float(coef.get("orthogonality", 0.0)) * orthogonality
+               + orthogonality
                + float(coef.get("routing", 0.0)) * routing
                + depth_coef * depth_cost(alp.modality_weights))
 

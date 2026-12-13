@@ -1,0 +1,71 @@
+# t=0.9 with a FRESHLY INITIALISED genetic branch.
+#
+# Two changes from alp_bioscan1m.yml, both aimed at letting the genetic side
+# actually learn the splits the fused tree asks of it:
+#
+#   1. genetic_tree.random_init -- fresh prototypes and add-on layers over the
+#      pretrained GeneticCNN trunk. A trained genetic prototype is specialised
+#      to the split it made in *its own* tree; in the fused tree the samples
+#      reaching node n have been routed by image nodes above, so it is being
+#      asked a different question and starts anchored to the wrong answer.
+#
+#   2. The genetic tree's OWN training hyperparameters, not the fine-tuning
+#      ones. The decisive term is orthogonality: 300, against the 0.16 the ALP
+#      configs were using. With 1023 prototypes in a 1024-dim latent the
+#      orthogonality term is ~3e-4 before its coefficient, and 300 is what took
+#      the standalone genetic tree from 0.3151 to 0.9029 -- 0.16 applies
+#      essentially no pressure and lets the prototypes collapse together.
+#      lrs likewise come from that run (3.36e-4 trunk/add-on, 3.36e-3 protos).
+#
+# 150 epochs: a fresh prototype layer needs far longer than the 50 that sufficed
+# for fine-tuning, and the standalone tree used 30 warm + 700 joint.
+name: alpF_t0.9
+seed: 0
+n_gpus: 1
+image_tree:
+  config: saved/backbones/prototree_img_resnet34_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/prototree_img_resnet34_bioscan1m/model.pt
+genetic_tree:
+  config: saved/backbones/prototree_gen_bioscan1m_1024/cfg.yml
+  checkpoint: saved/backbones/prototree_gen_bioscan1m_1024/model.pt
+  random_init: true
+base_modality: image
+modality_threshold: 0.9
+tau: 3.0
+init_split: val
+epochs: 150
+modality_warmup_epochs: 20
+weight_decay: 0.0
+project: true
+lr:
+  backbone: 0.000336167
+  addon: 0.000336167
+  prototype: 0.00336167
+  modality: 0.01
+loss:
+  nll: 1.0
+  cluster: -0.8
+  variability: 0.1
+  orthogonality: 300.0
+  routing: -0.01
+  modality_depth: 0.0
+dataset_override:
+  train:
+    batch_size: 48
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+    shuffle: true
+  val:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+  test:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
