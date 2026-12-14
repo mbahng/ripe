@@ -641,6 +641,48 @@ To actually reach 0.85 the image tree has to route better -- its own balanced
 accuracy on the samples it keeps is 0.5841. That means a stronger image
 ProtoTree, not more ALP tuning. Only the resnet34 one (0.7777) is staged.
 
+### Depth does not rescue t=0.9 either (depth 11 measured)
+
+Depth is the one ProtoTree knob this file records as pinned (10) and never
+swept, and leaf capacity is genuinely part of the t=0.9 ceiling -- a sample
+confined to a subtree with L leaves can be given at most L classes. Holding the
+depth-10 confinement fixed and doubling L predicts a ceiling of 0.9367. **That
+prediction is wrong and the error is instructive.**
+
+Trained both trees at depth 11 (they must share depth) and measured:
+
+| | depth 10 | depth 11 |
+|---|---|---|
+| image tree val hard | 0.7759 | 0.7808 |
+| genetic tree val hard | 0.8958 | **0.8246** |
+| t=0.9 ceiling | 0.8371 | **0.8481** |
+
+The ceiling rises only 1.1 points, not 10, because a deeper tree also puts
+*more image nodes on every path* before the first genetic one. Tighter
+confinement cancels most of the extra leaf capacity. The real trend is about
++0.011 per level, so even depth 13 would only reach ~0.87 as a *bound*, while
+achieved accuracy runs ~4 points under the bound.
+
+Worse, **the genetic tree degrades badly with depth**: 0.8958 -> 0.8246. At
+2047 prototypes in a 1024-dim latent it is over-complete, which is the same
+collapse pressure `orthogonality: 300` was tuned against at 1023.
+
+Since 0.8481 is an *upper* bound granting perfect genetic routing and optimal
+leaf assignment, a depth-11 ALP cannot reach 0.85 at t=0.9. No run required.
+
+Two diagnostic corrections worth keeping:
+
+- **`cluster` -> 1.0 within a few epochs is normal, not prototype collapse.**
+  The genetic tree that reached 0.8916 hits 0.9989 by epoch 3; the image tree
+  that reached 0.7072 hits 0.998 by epoch 1. The real "not learning" signature
+  is `nll` pinned at **ln(506) = 6.2266**, i.e. still uniform. A healthy image
+  tree is under 6 by epoch 1 and ~4.5 by epoch 3; the genetic tree legitimately
+  sits at 6.22 for 10+ epochs, so do not apply the test to it.
+- **A trunk extracted from a trained ProtoTree is not a usable backbone.**
+  Prototypes trained fresh over it never learn (nll flat at ln(506) for 14
+  epochs). The genuine classifier checkpoints live on the cluster under
+  `~/xt/ripe/saved/backbones/bioscan1m_resnet*`; fetch those instead.
+
 ### Per-sample deferral: a frontier, but not ALP
 
 Deferring *per sample* -- run the image tree, send the least-confident fraction
