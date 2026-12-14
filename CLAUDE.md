@@ -610,11 +610,26 @@ was missing on this machine, but the 432 resnet34 tensors are inside the staged
 ProtoTree under the `backbone.` prefix; strip it and they load as a
 `backbone_checkpoint`. Extracted and staged with provenance in `source.json`.
 
-**How good does the base tree have to be?** Substituting the genetic tree
-(0.8965) into the frozen base role gives a t=0.9 ceiling of **0.9035** at 85.3%
-success, against 0.8371 for the image tree at 0.7759. Interpolating, the base
-tree needs roughly **0.81** -- about 3 points -- for 0.85 to become reachable
-at t=0.9. The bar is modest; it is just not reachable by fine-tuning.
+**How good does the base tree have to be, and does such a tree exist?**
+Substituting the genetic tree (0.8965) into the frozen base role gives a t=0.9
+ceiling of 0.9035, against 0.8371 for the image tree at 0.7759. (That row is a
+scaling probe, not a usable config -- its "success" is base-only path coverage,
+which for a genetic base means 0% *image* success.) Interpolating, the base
+tree needs roughly **0.81**, about 3 points, for 0.85 to become reachable.
+
+**No such image tree exists.** Scanning every `prototree_resnet*_bioscan1m`
+sweep on the cluster, the best hard balanced accuracy ever reached is **0.7769**
+(resnet34), then 0.7768 (r101), 0.7578 (r152), 0.7483 (r50), 0.7097 (r18). The
+staged tree at 0.7759 is already within 0.001 of the best the project has
+produced, across five backbones and a full sweep budget. So the gap to 0.81 is
+not a tuning gap that another sweep would close -- that experiment has been
+run. 0.85 at t=0.9 needs a better image ProtoTree *recipe*, not more search.
+
+- **Trainable image branch, tested twice.** 0.7800 without weight decay or
+  barcode augmentation, 0.7947 with them -- against 0.7951 for the same recipe
+  with image frozen. It is the only configuration not bound by 0.8371, and it
+  does not exceed it; with small lrs the branch barely moves and with larger
+  ones it degrades.
 
 **Orthogonality is per branch and must match the branch.** The genetic tree was
 trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the
