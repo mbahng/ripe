@@ -200,8 +200,16 @@ def main():
   # enough for image" and leave the genetic modality nothing to do.
   init_split = cfg.get("init_split", "val")
   print(f"\nmeasuring image-tree leaf accuracy (hard traversal, {init_split} split)...")
+  # "plain" is the method as written: acc_l is plain per-leaf accuracy compared
+  # against t. "balanced" measures acc_l the way the reported metric works --
+  # mean per-class recall at the leaf -- which is far stricter and keeps only
+  # near-pure leaves. Same t, a definition consistent with what we score.
+  leaf_metric = cfg.get("leaf_accuracy_metric", "plain")
   stats = leaf_accuracy(img_tree.to(device), loaders[init_split], device,
-                        max_batches=cfg.get("init_batches"), key=base_key)
+                        max_batches=cfg.get("init_batches"), key=base_key,
+                        metric=leaf_metric)
+  if leaf_metric != "plain":
+    print(f"  acc_l measured as {leaf_metric} per-leaf accuracy")
   reached = sum(1 for _, t in stats.values() if t > 0)
   overall = sum(c for c, _ in stats.values()) / max(1, sum(t for _, t in stats.values()))
   print(f"  {reached}/{len(stats)} leaves reached; image tree {init_split} accuracy {overall:.4f}")
