@@ -193,7 +193,7 @@ def leaf_paths(tree: ProtoTree) -> Dict[int, Tuple[int, ...]]:
 
 @torch.no_grad()
 def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = None,
-                  key: str = "x"):
+                  key: str = "x", metric: str = "plain"):
   """Per-leaf (correct, total) for the samples a hard traversal routes there.
 
   This is acc_l from the method description: the accuracy of the leaf that each
@@ -204,6 +204,7 @@ def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = 
   tree.eval()
   nodes = tree.nodes_by_index
   stats: Dict[int, list] = {leaf.index: [0, 0] for leaf in tree.leaves}
+  per_leaf_labels: Dict[int, list] = {}
 
   for i, batch in enumerate(loader):
     if max_batches is not None and i >= max_batches:
@@ -219,6 +220,23 @@ def leaf_accuracy(tree: ProtoTree, loader, device, max_batches: Optional[int] = 
       predicted = int(nodes[leaf_index].distribution().argmax())
       stats[leaf_index][0] += int((y[mask] == predicted).sum())
       stats[leaf_index][1] += int(mask.sum())
+      if metric == "balanced":
+        per_leaf_labels.setdefault(leaf_index, []).append(y[mask].cpu())
+
+  if metric == "balanced":
+    # Mean per-class recall among the classes that actually reach the leaf,
+    # matching the metric we report. A leaf emits one class, so this is 1.0 on
+    # a pure leaf and at most ~1/k on a leaf holding k classes -- far stricter
+    # than plain accuracy, which a leaf dominated by one common species passes
+    # while scoring zero recall on every rare one. Written back as
+    # (score * total, total) so the caller's correct/total comparison against
+    # the threshold works unchanged.
+    for leaf_index, chunks in per_leaf_labels.items():
+      labels = torch.cat(chunks)
+      predicted = int(nodes[leaf_index].distribution().argmax())
+      recalls = [float((labels[labels == c] == predicted).float().mean())
+                 for c in labels.unique().tolist()]
+      stats[leaf_index][0] = (sum(recalls) / len(recalls)) * stats[leaf_index][1]
 
   return stats
 

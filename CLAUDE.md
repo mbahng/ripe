@@ -662,6 +662,27 @@ leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any
 rule reaches, clears 0.85 by 0.0015, and costs almost all image-only
 classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
 
+### Best t=0.9 results, and the ~4.4-point gap that bounds them
+
+Two operating points, both at t=0.9, differing only in how `acc_l` is measured:
+
+| config | acc_l | success | val hard | test hard | ceiling |
+|---|---|---|---|---|---|
+| `alpK_t0.9_reg` | plain | 55.2% | 0.7951 | 0.7946 | 0.8371 |
+| **`alpN_t0.9_balleaf`** | **balanced** | **17.0%** | **0.8077** | **0.8053** | 0.8515 |
+
+`leaf_accuracy_metric: balanced` measures acc_l as mean per-class recall at the
+leaf -- the metric we actually report -- instead of plain accuracy. It keeps
+only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the
+genetic branch and lets the strong modality do most of the routing. Worth +1.3
+points, bought by dropping success from 55% to 17%.
+
+**Trained ALPs land ~4.4 points under their ceiling, at both operating points**
+(0.7951 vs 0.8371; 0.8077 vs 0.8515). That gap is stable across configurations
+that differ wildly in success rate and genetic-node fraction, so treat it as
+the planning constant: a configuration needs a ceiling near **0.89** to deliver
+0.85, and the highest ceiling that exists anywhere in this design is 0.8515.
+
 ### Every way of improving the image ProtoTree, measured
 
 The image tree's routing quality is the binding constraint on t=0.9, and it
