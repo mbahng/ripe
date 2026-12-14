@@ -641,6 +641,27 @@ To actually reach 0.85 the image tree has to route better -- its own balanced
 accuracy on the samples it keeps is 0.5841. That means a stronger image
 ProtoTree, not more ALP tuning. Only the resnet34 one (0.7777) is staged.
 
+### The leaf-keep rule does not rescue t=0.9 either
+
+The threshold compares *plain* per-leaf accuracy against t while we report
+*balanced* accuracy, which looked like a real mismatch worth exploiting.
+Measured, with the capacity-respecting bound, it is not:
+
+| leaf-keep rule | success | ceiling |
+|---|---|---|
+| `acc_l > 0.9` (the method) | 55.2% | 0.8371 |
+| `acc_l > 0.95` | 39.4% | 0.8439 |
+| image >= genetic at same leaf | 58.2% | 0.8224 |
+| **balanced `acc_l` > anything in 0.5..0.9** | 15.9% | **0.8515** |
+| `acc_l == 1.0` | 15.9% | 0.8515 |
+
+Balanced per-leaf accuracy is degenerate as a selector: a leaf emits one class,
+so it scores 1.0 on a pure leaf and under 0.5 on any mixed one, with nothing in
+between. Every threshold from 0.5 to 0.9 therefore picks exactly the pure
+leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any
+rule reaches, clears 0.85 by 0.0015, and costs almost all image-only
+classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
+
 ### Depth does not rescue t=0.9 either (depth 11 measured)
 
 Depth is the one ProtoTree knob this file records as pinned (10) and never
