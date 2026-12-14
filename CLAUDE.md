@@ -662,6 +662,32 @@ leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any
 rule reaches, clears 0.85 by 0.0015, and costs almost all image-only
 classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
 
+### Every way of improving the image ProtoTree, measured
+
+The image tree's routing quality is the binding constraint on t=0.9, and it
+needs ~0.81. Six attempts, including from the genuine cluster classifier
+backbone:
+
+| attempt | val hard |
+|---|---|
+| depth 11, genuine backbone, original recipe | **0.7808** |
+| staged tree (original recipe, depth 10) | 0.7759 |
+| fine-tune staged + weight decay & stronger aug | 0.7669 |
+| depth 10, genuine backbone + weight decay & stronger aug | 0.7503 |
+| resume staged at full lr | 0.7190 |
+| fresh prototypes over a trunk extracted from a ProtoTree | never learned |
+
+**Regularisation does not fix this tree.** Weight decay 1e-4 with crop 0.6 /
+jitter 0.3 left train at 0.9934 and took val *down* to 0.7503. It is overfit,
+but not in a way more decay or augmentation reaches -- the capacity is in the
+1023-prototype routing layer, not the trunk. The one thing that did help was
+depth 11, worth +0.5 points.
+
+Best image tree obtainable is 0.7808 against the ~0.81 needed, and that tree's
+own t=0.9 ceiling is 0.8481. Combined with the cluster sweeps topping out at
+0.7769 across five backbones, the conclusion is that **0.85 at t=0.9 needs a
+different ProtoTree recipe, not a better-tuned one.**
+
 ### The complete t=0.9 grid: every ceiling converges on ~0.85
 
 Both levers that raise the ceiling -- tree depth and the leaf-keep rule -- were
