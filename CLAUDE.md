@@ -527,11 +527,10 @@ with (3 here) -- it is not an ALP-time knob.
 
 ### t=0.9 cannot reach 85%, and why (measured, not argued)
 
-Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7928** val
-hard (best epoch); the finished 120-epoch run ends at **0.7872 val / 0.7906
-test** hard balanced at 56.1% test success rate, 0.7839 / 0.7865 after
-prototype projection. The limit is structural and the bound is tight enough to
-stop tuning against:
+Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7951 val /
+0.7946 test** hard balanced at 56.1% test success rate (`alpK_t0.9_reg`;
+0.7987 at its best epoch, and projection costs nothing: 0.7949 / 0.7945). The
+limit is structural and the bound is tight enough to stop tuning against:
 
 | | balanced |
 |---|---|
@@ -578,6 +577,22 @@ What was tried, all at t=0.9:
   default when the threshold assignment is what you want to keep: released at
   epoch 20, genetic nodes drained 57.3% -> 43.8%, success rose 55.3% -> 71.3%
   and accuracy fell 0.7927 -> 0.7789.
+- **Weight decay + barcode augmentation**: 0.7951, the best of the lot. Both
+  were simply absent -- `weight_decay` was 0 against the paper's 1e-5..1.0
+  search, and **this repo had no genetic augmentation at all**, so barcodes
+  reached the prototype layer through a deterministic `encode_dna` and were
+  memorised. `augment_dna` (insertion/deletion/substitution, a no-op when
+  unconfigured) plus `weight_decay: 1e-3` raised accuracy while *raising* train
+  NLL, which is what a genuine regularisation fix looks like. Pass rates via
+  `gen_augmentation` in the ALP config; it merges into the dataset's
+  augmentation dict rather than replacing it.
+- **Continuing the image ProtoTree's training does not help, and the tree is
+  not undertrained.** It got 15 + 60 epochs against the genetic tree's 480,
+  which looked like the obvious gap, but resuming it gives train 0.955 against
+  val 0.719 -- it is overfit, and further epochs drive val *below* the 0.7759
+  it was staged at. Raising the ceiling needs a better backbone or stronger
+  regularisation from scratch, not more epochs. Only `bioscan1m_resnet18` is
+  staged locally, which is weaker than the resnet34 in use.
 
 **Orthogonality is per branch and must match the branch.** The genetic tree was
 trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the

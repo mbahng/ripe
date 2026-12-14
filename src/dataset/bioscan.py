@@ -14,7 +14,8 @@ from torch.utils.data import Dataset
 
 from .split import stratified_indices
 
-__all__ = ["bioscan1m", "bioscan5m", "augmentations", "balance_samples", "encode_dna"]
+__all__ = ["bioscan1m", "bioscan5m", "augmentations", "balance_samples", "encode_dna",
+           "augment_dna"]
 
 
 _METADATA_5M = "bioscan5m/metadata/csv/BIOSCAN_5M_Insect_Dataset_metadata.csv"
@@ -115,6 +116,37 @@ import numpy as _np
 _DNA_LUT = _np.full(256, 255, dtype=_np.uint8)
 for _base, _channel in _DNA_CHANNELS.items():
   _DNA_LUT[ord(_base)] = _channel
+
+
+def augment_dna(sequence, cfg, rng):
+  """Randomly corrupt a barcode string, the way Table 10 of the ALP paper does.
+
+  The repo had no genetic augmentation at all: barcodes went through encode_dna
+  deterministically, so a prototype layer over them can memorise exact reads.
+  That is fine for a standalone genetic tree trained end to end, but inside the
+  ALP each genetic prototype is asked to split a narrow, image-selected
+  subpopulation and overfits badly -- train NLL 0.165 against a val curve flat
+  for a hundred epochs.
+
+  Rates are counts of edits, not probabilities, matching the reference's
+  "insertion rate" / "deletion rate" integers in 0..3. Substitution is included
+  because sequencing error is mostly miscalls, not indels.
+  """
+  ins = int(cfg.get("gen_insertion", 0) or 0)
+  dele = int(cfg.get("gen_deletion", 0) or 0)
+  sub = int(cfg.get("gen_substitution", 0) or 0)
+  if not (ins or dele or sub):
+    return sequence
+  seq = list(sequence)
+  for _ in range(rng.integers(0, sub + 1) if sub else 0):
+    if seq:
+      seq[rng.integers(0, len(seq))] = "ACGT"[rng.integers(0, 4)]
+  for _ in range(rng.integers(0, dele + 1) if dele else 0):
+    if seq:
+      del seq[rng.integers(0, len(seq))]
+  for _ in range(rng.integers(0, ins + 1) if ins else 0):
+    seq.insert(int(rng.integers(0, len(seq) + 1)), "ACGT"[rng.integers(0, 4)])
+  return "".join(seq)
 
 
 def encode_dna(sequence, length):
@@ -247,8 +279,13 @@ class _BIOSCANDataset(Dataset):
     factory; ``classes`` and ``class_to_idx`` describe the output labels.
     """
 
-  def __init__(self, root, version, frame, classes, transform, dna_length=None):
+  def __init__(self, root, version, frame, classes, transform, dna_length=None,
+               gen_aug=None):
     self.root = Path(root)
+    # Barcode augmentation, train split only. None/empty leaves reads untouched,
+    # which is the behaviour every existing checkpoint was trained under.
+    self._gen_aug = gen_aug or None
+    self._rng = None
     # When set, items carry the encoded barcode instead of the image; the
     # JPEG is not read at all, which is the bulk of per-sample cost.
     self.dna_length = dna_length
@@ -298,7 +335,15 @@ class _BIOSCANDataset(Dataset):
     with Image.open(source) as image:
       image = image.convert("RGB")
       image = self.transform(image)
-    return {"img": image, "gen": row["gen"], "label": int(self.targets[index])}
+    gen = row["gen"]
+    if self._gen_aug:
+      if self._rng is None:
+        # Per-worker stream: seeded in __getitem__ rather than __init__ so each
+        # DataLoader worker draws different edits instead of cloning the parent.
+        import numpy as _np
+        self._rng = _np.random.default_rng(os.getpid())
+      gen = augment_dna(gen, self._gen_aug, self._rng)
+    return {"img": image, "gen": gen, "label": int(self.targets[index])}
 
   def close(self):
     if self._fd is not None:
@@ -426,7 +471,9 @@ def _bioscan(cfg, version, destination):
   for split in ("train", "val", "test"):
     rows = frame[frame["_partition"] == split]
     pipeline = train_transform if split == "train" else transform
-    result[split] = _BIOSCANDataset(destination, version, rows, classes, pipeline, item_dna_length)
+    result[split] = _BIOSCANDataset(
+        destination, version, rows, classes, pipeline, item_dna_length,
+        gen_aug=(cfg.get("augmentation") or None) if split == "train" else None)
   # Push uses the val/test pipeline: same normalization, and crucially no augmentation,
   # since a prototype is projected onto a specific patch of a specific image and the
   # recorded boxes have to refer to it.
@@ -435,7 +482,8 @@ def _bioscan(cfg, version, destination):
   if cfg["balance"]:
     rows = balance_samples(result["train"].frame, cfg.get("seed", 0))
     result["train"] = _BIOSCANDataset(destination, version, rows, classes, train_transform,
-                                      item_dna_length)
+                                      item_dna_length,
+                                      gen_aug=cfg.get("augmentation") or None)
   return result, collate(dna_length)
 
 

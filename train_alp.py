@@ -177,6 +177,13 @@ def main():
   dataset_cfg = dict(img_cfg["run"]["dataset"])
   dataset_cfg.pop("modality", None)
   dataset_cfg.update(cfg.get("dataset_override", {}))
+  # Merge rather than replace: dataset_override would swap out the whole
+  # augmentation dict and silently drop the image transforms the backbone was
+  # trained under.
+  if cfg.get("gen_augmentation"):
+    dataset_cfg["augmentation"] = {**dataset_cfg.get("augmentation", {}),
+                                   **cfg["gen_augmentation"]}
+    print(f"genetic augmentation: {cfg['gen_augmentation']}")
   splits, collate = init_dataset(dataset_cfg)
   loaders = {
       name: torch.utils.data.DataLoader(
