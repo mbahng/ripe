@@ -586,13 +586,35 @@ What was tried, all at t=0.9:
   NLL, which is what a genuine regularisation fix looks like. Pass rates via
   `gen_augmentation` in the ALP config; it merges into the dataset's
   augmentation dict rather than replacing it.
-- **Continuing the image ProtoTree's training does not help, and the tree is
-  not undertrained.** It got 15 + 60 epochs against the genetic tree's 480,
-  which looked like the obvious gap, but resuming it gives train 0.955 against
-  val 0.719 -- it is overfit, and further epochs drive val *below* the 0.7759
-  it was staged at. Raising the ceiling needs a better backbone or stronger
-  regularisation from scratch, not more epochs. Only `bioscan1m_resnet18` is
-  staged locally, which is weaker than the resnet34 in use.
+- **The image ProtoTree cannot be improved locally, by any of three routes.**
+  It is overfit, not undertrained (train 0.955 / val 0.719 on resume), despite
+  having had only 15 + 60 epochs against the genetic tree's 480.
+  (a) *Resuming at full lr* drops it to 0.719.
+  (b) *Fine-tuning with the missing regularisation* -- weight decay 1e-4, crop
+  0.8->0.7, jitter 0.1->0.2, lrs at a tenth -- degrades it monotonically,
+  0.7759 -> 0.7704 -> 0.7669. It sits at a local optimum; gentle training only
+  walks away from it.
+  (c) *Retraining the prototype layer from scratch* over the trunk collapses:
+  `cluster` reaches 0.9999 and NLL pins at 6.2266 = ln(506), exactly uniform.
+  The cluster term (coefficient -0.8) maximises max-similarity, and over a
+  trunk whose geometry was already adapted to the old prototype layer it drives
+  every prototype to match every patch. The `log.abandon` gate firing at epoch
+  14 is a symptom; the run is dead at epoch 1.
+  The two failure modes box each other in: fixing the overfitting needs
+  regularisation present from the start of prototype training, and that is the
+  configuration that collapses. Improving the image tree therefore means a
+  proper sweep on the cluster, not local tinkering.
+
+**The trunk is recoverable from the tree.** `saved/backbones/bioscan1m_resnet34`
+was missing on this machine, but the 432 resnet34 tensors are inside the staged
+ProtoTree under the `backbone.` prefix; strip it and they load as a
+`backbone_checkpoint`. Extracted and staged with provenance in `source.json`.
+
+**How good does the base tree have to be?** Substituting the genetic tree
+(0.8965) into the frozen base role gives a t=0.9 ceiling of **0.9035** at 85.3%
+success, against 0.8371 for the image tree at 0.7759. Interpolating, the base
+tree needs roughly **0.81** -- about 3 points -- for 0.85 to become reachable
+at t=0.9. The bar is modest; it is just not reachable by fine-tuning.
 
 **Orthogonality is per branch and must match the branch.** The genetic tree was
 trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the
