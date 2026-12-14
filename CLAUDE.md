@@ -662,6 +662,25 @@ leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any
 rule reaches, clears 0.85 by 0.0015, and costs almost all image-only
 classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
 
+### The complete t=0.9 grid: every ceiling converges on ~0.85
+
+Both levers that raise the ceiling -- tree depth and the leaf-keep rule -- were
+measured against each other. They do not compose; the bound is an asymptote.
+
+| leaf-keep rule | depth 10 | depth 11 |
+|---|---|---|
+| `acc_l > 0.9` (the method) | 0.8371 | 0.8481 |
+| `acc_l > 0.95` | 0.8439 | 0.8508 |
+| image >= genetic at same leaf | 0.8224 | 0.8295 |
+| `acc_l == 1.0`, and balanced `acc_l` at any t | **0.8515** | 0.8513 |
+
+The best ceiling anywhere is 0.8515, which beats the 0.85 target by 0.0015 and
+costs almost all image-only classification (13.8-15.9% success). Trained ALPs
+land about 4 points under their ceiling -- 0.7951 against 0.8371 -- so no cell
+in this grid delivers 0.85 in practice. Stop looking for a configuration; the
+limit is the image tree's routing quality, and that needs a better ProtoTree
+recipe, not a better ALP setting.
+
 ### Depth does not rescue t=0.9 either (depth 11 measured)
 
 Depth is the one ProtoTree knob this file records as pinned (10) and never
