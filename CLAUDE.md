@@ -671,6 +671,13 @@ Two operating points, both at t=0.9, differing only in how `acc_l` is measured:
 | `alpK_t0.9_reg` | plain | 55.2% | 0.7951 | 0.7946 | 0.8371 |
 | **`alpN_t0.9_balleaf`** | **balanced** | **17.0%** | **0.8077** | **0.8053** | 0.8515 |
 
+A **fresh** genetic branch wins at both operating points: pretrained scores
+0.7875 at the plain selector and 0.7850 at the balanced one, against 0.7946 and
+0.8053 fresh. The plausible-sounding argument that pretrained prototypes should
+transfer better once genetic owns 69% of the nodes was tested and is wrong --
+they stay anchored to the splits they made in their own tree regardless of how
+much of the fused tree is genetic. Always `random_init: true`.
+
 `leaf_accuracy_metric: balanced` measures acc_l as mean per-class recall at the
 leaf -- the metric we actually report -- instead of plain accuracy. It keeps
 only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the
