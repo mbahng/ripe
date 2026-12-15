@@ -690,6 +690,13 @@ gives 0.8005, against 0.8053 unchanged. Capacity was decisive for the
 standalone genetic tree (0.3151 -> 0.90), so this is worth knowing: inside the
 ALP it buys nothing.
 
+**The cluster term is not gradient-starved**, though it looks like it should
+be. It is computed on the *combined* similarity, and at an image node that
+entry is pure frozen image with no gradient, so with 314 of 1023 nodes frozen
+the per-sample argmax might often land somewhere that teaches the genetic
+prototypes nothing. Measured: it lands on a frozen node for **0.1%** of
+samples. Not a defect; do not "fix" it.
+
 **Eleven configurations converge to 0.800-0.809 test.** Across k_for_topk
 {1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch,
 plain and balanced leaf selectors, two genetic widths and two add-on depths,
