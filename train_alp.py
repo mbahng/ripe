@@ -67,6 +67,16 @@ def build_tree(spec):
   if not spec.get("random_init"):
     strip.add("backbone_checkpoint")
   model_cfg = {k: v for k, v in cfg["run"]["model"].items() if k not in strip}
+  # Architecture overrides are only safe on a randomly initialised branch --
+  # changing k_for_topk, proto_channels or add-on depth under a trained
+  # checkpoint would either fail to load or silently change what the saved
+  # prototypes mean.
+  if spec.get("model_override"):
+    if not spec.get("random_init"):
+      raise ValueError("model_override requires random_init: the saved weights "
+                       "were trained under the original architecture")
+    model_cfg.update(spec["model_override"])
+    print(f"  model override: {spec['model_override']}")
   tree = ProtoTree(**model_cfg)
   if spec.get("random_init"):
     print(f"  fresh prototypes + add-on layers; trunk only from "
