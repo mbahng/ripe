@@ -684,6 +684,20 @@ only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the
 genetic branch and lets the strong modality do most of the routing. Worth +1.3
 points, bought by dropping success from 55% to 17%.
 
+**The genetic branch is not capacity-limited either.** On N's recipe, widening
+it to `proto_channels: 2048` gives test 0.8049 and adding a third add-on layer
+gives 0.8005, against 0.8053 unchanged. Capacity was decisive for the
+standalone genetic tree (0.3151 -> 0.90), so this is worth knowing: inside the
+ALP it buys nothing.
+
+**Eleven configurations converge to 0.800-0.809 test.** Across k_for_topk
+{1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch,
+plain and balanced leaf selectors, two genetic widths and two add-on depths,
+with and without weight decay and barcode augmentation. That is a plateau, not
+an unlucky search. The ~4.4-point gap to the ceiling is a property of fusing a
+0.78 image tree with a 0.90 genetic tree under a per-node modality weight, not
+of any hyperparameter.
+
 **`k_for_topk` does not matter for the ALP's genetic branch**, which is worth
 knowing because it is the decisive knob when training a ProtoTree standalone.
 On N's recipe with the branch freshly initialised, k = 1 / 3 / 5 give test
