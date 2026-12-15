@@ -684,6 +684,15 @@ only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the
 genetic branch and lets the strong modality do most of the routing. Worth +1.3
 points, bought by dropping success from 55% to 17%.
 
+**`k_for_topk` does not matter for the ALP's genetic branch**, which is worth
+knowing because it is the decisive knob when training a ProtoTree standalone.
+On N's recipe with the branch freshly initialised, k = 1 / 3 / 5 give test
+0.8035 / 0.8053 / 0.8039. The epoch-0 spread is enormous -- 0.7138 / 0.6122 /
+0.5751 -- and converges away entirely by epoch 70. Use `model_override` on a
+`random_init` branch if you want to try architecture changes there; it refuses
+to apply to a loaded checkpoint, whose prototypes were trained under the
+original shape.
+
 **Trained ALPs land ~4.4 points under their ceiling, at both operating points**
 (0.7951 vs 0.8371; 0.8077 vs 0.8515). That gap is stable across configurations
 that differ wildly in success rate and genetic-node fraction, so treat it as
