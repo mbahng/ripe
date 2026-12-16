@@ -706,11 +706,22 @@ from the 4.4 at depth 10. Doubling the leaves moved neither the ceiling
 costs success rate (17.0% -> 14.5%) for no accuracy, so depth 10 is the better
 operating point.
 
-**Twelve configurations converge to 0.800-0.809 test.** Across k_for_topk
+**A warm phase for the genetic trunk does not help, and the trunk was never
+being damaged.** The standalone genetic tree trained 30 warm + 470 joint, while
+the ALP trains backbone, add-on and prototypes jointly from epoch 0 -- so with
+`random_init` a random prototype layer backpropagates into a pretrained trunk
+from the first step. Plausible, and wrong: `genetic_warm_epochs: 20` gives
+0.8035 test against N's 0.8053, and releasing the trunk at epoch 20 produces no
+jump at all (0.8004 -> 0.7985 -> 0.7999 -> 0.8012). If joint training had been
+damaging the trunk, unfreezing would have shown it. The flag exists if needed;
+leave it at 0.
+
+**Thirteen configurations converge to 0.800-0.809 test.** Across k_for_topk
 {1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch,
 plain and balanced leaf selectors, two genetic widths, two add-on depths, both
-tree depths, and with and without weight decay and barcode augmentation. That
-is a plateau, not an unlucky search. The ~4.4-point gap to the ceiling is a property of fusing a
+tree depths, with and without a genetic warm phase, and with and without
+weight decay and barcode augmentation. That is a plateau, not an unlucky
+search. The ~4.4-point gap to the ceiling is a property of fusing a
 0.78 image tree with a 0.90 genetic tree under a per-node modality weight, not
 of any hyperparameter.
 
