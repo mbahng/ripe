@@ -697,11 +697,20 @@ the per-sample argmax might often land somewhere that teaches the genetic
 prototypes nothing. Measured: it lands on a frozen node for **0.1%** of
 samples. Not a defect; do not "fix" it.
 
-**Eleven configurations converge to 0.800-0.809 test.** Across k_for_topk
+**Depth 11 does not shrink the gap either, measured end to end.** The one cell
+previously argued from a bound rather than run: depth-11 trees with the
+balanced selector (`alpR_t0.9_d11_balleaf`) gives 0.8068 val / **0.8047 test**
+at 14.5% success, against a 0.8513 ceiling -- a 4.2-point gap, indistinguishable
+from the 4.4 at depth 10. Doubling the leaves moved neither the ceiling
+(0.8515 -> 0.8513) nor the gap, so the gap is not leaf-capacity-bound. It also
+costs success rate (17.0% -> 14.5%) for no accuracy, so depth 10 is the better
+operating point.
+
+**Twelve configurations converge to 0.800-0.809 test.** Across k_for_topk
 {1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch,
-plain and balanced leaf selectors, two genetic widths and two add-on depths,
-with and without weight decay and barcode augmentation. That is a plateau, not
-an unlucky search. The ~4.4-point gap to the ceiling is a property of fusing a
+plain and balanced leaf selectors, two genetic widths, two add-on depths, both
+tree depths, and with and without weight decay and barcode augmentation. That
+is a plateau, not an unlucky search. The ~4.4-point gap to the ceiling is a property of fusing a
 0.78 image tree with a 0.90 genetic tree under a per-node modality weight, not
 of any hyperparameter.
 
