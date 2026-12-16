@@ -280,6 +280,17 @@ def main():
   # actually being asked to make (they were trained for a *different* tree's
   # node semantics) before the fusion is allowed to judge them. Same idea as
   # ProtoTree's own warm/joint split.
+  # Warm phase for the genetic trunk, mirroring how the standalone genetic tree
+  # was actually trained (30 warm + 470 joint). The ALP trains backbone, add-on
+  # and prototypes jointly from epoch 0, so a randomly initialised prototype
+  # layer backpropagates into a pretrained trunk from the first step and can
+  # damage it before the prototypes mean anything.
+  genetic_warm = int(cfg.get("genetic_warm_epochs", 0))
+  if genetic_warm:
+    for prm in alp.gen_tree.backbone.parameters():
+      prm.requires_grad = False
+    print(f"genetic trunk frozen for the first {genetic_warm} epochs")
+
   modality_warmup = int(cfg.get("modality_warmup_epochs", 0))
   if modality_warmup:
     alp.modality_weights.requires_grad_(False)
@@ -317,6 +328,10 @@ def main():
         f"discount {depth_cost.discount}")
   history = []
   for epoch in range(int(cfg["epochs"])):
+    if genetic_warm and epoch == genetic_warm:
+      for prm in alp.gen_tree.backbone.parameters():
+        prm.requires_grad = True
+      print(f"epoch {epoch}: genetic trunk unfrozen", flush=True)
     if modality_warmup and epoch == modality_warmup:
       alp.modality_weights.requires_grad_(True)
       print(f"epoch {epoch}: unfreezing modality weights "
