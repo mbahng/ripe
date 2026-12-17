@@ -1,0 +1,58 @@
+name: alp_scratch_t0.9
+seed: 0
+image_tree:
+  config: saved/backbones/prototree_img_resnet34_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/prototree_img_resnet34_bioscan1m/model.pt
+genetic_tree:
+  config: saved/backbones/prototree_gen_bioscan1m_1024/cfg.yml
+  checkpoint: saved/backbones/prototree_gen_bioscan1m_1024/model.pt
+modality_threshold: 0.9
+leaf_accuracy_metric: balanced
+tau: 3.0
+image_epochs: 75
+joint_epochs: 70
+freeze_modality: true
+weight_decay: 0.001
+project: true
+lr:
+  addon: 0.000336167
+  prototype: 0.00336167
+  modality: 0.01
+loss:
+  cluster: -0.8
+  variability: 0.1
+  orthogonality: 300.0
+  orthogonality_image: 0.1629322481904674
+  routing: -0.01
+gen_augmentation:
+  gen_insertion: 2
+  gen_deletion: 2
+  gen_substitution: 3
+dataset_override:
+  train:
+    batch_size: 48
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+    shuffle: true
+  val:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+  test:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+image_lr_warm:
+  addon: 0.0009047836728809874
+  prototype: 0.0101
+image_lr_joint:
+  addon: 0.00016464592774876425
+  prototype: 0.0022467984544957014
+warm_epochs: 15
+backbone_lr: 6.983441710969716e-05

@@ -827,6 +827,39 @@ Two diagnostic corrections worth keeping:
   epochs). The genuine classifier checkpoints live on the cluster under
   `~/xt/ripe/saved/backbones/bioscan1m_resnet*`; fetch those instead.
 
+### Training the ALP from scratch does not help (`train_alp_scratch.py`)
+
+The thirteen plateaued runs all *inherit* a trained image ProtoTree and freeze
+it, which is what caps t=0.9 at 0.8515. Training both prototype layers inside
+the ALP removes that bound in principle, so it was worth one end-to-end run:
+both add-on stacks, both prototype layers, the leaves and the modality weights
+fresh, trunks loaded from the classifier checkpoints.
+
+Result: **0.7756 val / 0.7771 test at 14.4% success**, against 0.8053 test for
+the inherited-and-frozen `alpN_t0.9_balleaf`. Phase A's image branch reached
+0.7550 (reference tree: 0.7759) and phase B peaked at 0.7873. Removing the
+ceiling did not help, because what replaces the frozen branch is a *worse*
+image branch. This is the third independent test of a trainable image side --
+0.7800 (G), 0.7947 (L), 0.7771 (scratch) -- all below the frozen result.
+
+**The trunks cannot be frozen, and the measurement is worth keeping.** A
+prototype layer over a frozen resnet34 caps at val_hard **0.195** and plateaus
+by epoch 6 (0.1816 -> 0.1953 across epochs 6-24, NLL stuck at 3.48). Releasing
+the trunk takes the same run to 0.7491 within thirty epochs. The classifier
+trunk was trained for linear separability through `fc`, not for cosine-
+prototype routing, so ProtoTree's fine-tuning of it is most of where the
+accuracy comes from -- it is not a refinement. Any "freeze the backbone" plan
+for a ProtoTree should be costed against this.
+
+Two things the driver needs that `train_alp.py` does not. The threshold has no
+trained image tree to read `acc_l` from, so training is two-phase: pin the
+modality weights to image (sigma(-20) ~ 0 makes the model exactly an image-only
+ProtoTree), train, measure `acc_l`, apply the threshold, then train both
+branches. And each branch needs its own learning rates -- using the genetic
+tree's rates for the image warm phase left it at 0.186 by epoch 14, where the
+image tree's own warm rates (prototype 0.0101, 3x higher) reach 0.0387 by
+epoch 1 against 0.0083.
+
 ### Per-sample deferral: a frontier, but not ALP
 
 Deferring *per sample* -- run the image tree, send the least-confident fraction
