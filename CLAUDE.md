@@ -842,10 +842,23 @@ ceiling did not help, because what replaces the frozen branch is a *worse*
 image branch. This is the third independent test of a trainable image side --
 0.7800 (G), 0.7947 (L), 0.7771 (scratch) -- all below the frozen result.
 
-**The trunks cannot be frozen, and the measurement is worth keeping.** A
-prototype layer over a frozen resnet34 caps at val_hard **0.195** and plateaus
-by epoch 6 (0.1816 -> 0.1953 across epochs 6-24, NLL stuck at 3.48). Releasing
-the trunk takes the same run to 0.7491 within thirty epochs. The classifier
+**The trunks cannot be frozen, run end to end both ways.**
+
+| from-scratch variant | test hard | success |
+|---|---|---|
+| trunks trained after a 15-epoch warm phase | 0.7771 | 14.4% |
+| **trunks frozen throughout** | **0.3626** | **2.5%** |
+
+Frozen throughout (`freeze_backbones: true`), phase A caps at 0.2086, only
+2.06% of samples keep an all-image path, and the tree ends 85% genetic. Note
+`val_soft` reaches 0.70 while `val_hard` is 0.36 -- the soft mixture still
+classifies but hard routing collapses, because frozen-trunk image nodes make
+bad splits. Projection makes it worse again (0.3236), as prototypes not
+anchored in adapted features have nothing real to project onto.
+
+A prototype layer over a frozen resnet34 caps at val_hard **0.195** and
+plateaus by epoch 6 (0.1816 -> 0.1953 across epochs 6-24, NLL stuck at 3.48).
+Releasing the trunk takes the same run to 0.7491 within thirty epochs. The classifier
 trunk was trained for linear separability through `fc`, not for cosine-
 prototype routing, so ProtoTree's fine-tuning of it is most of where the
 accuracy comes from -- it is not a refinement. Any "freeze the backbone" plan
