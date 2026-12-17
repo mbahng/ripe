@@ -193,25 +193,30 @@ def main():
       {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_warm["addon"])},
       {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_warm["prototype"])},
   ], weight_decay=float(cfg.get("weight_decay", 0.0)))
-  warm = int(cfg.get("warm_epochs", 0))
+  # freeze_backbones: true keeps both trunks frozen for the whole run. That is
+  # the literal "load and freeze" setup; it caps the image branch at ~0.195,
+  # for the reason in the module docstring. false runs the reference schedule:
+  # frozen for warm_epochs, training thereafter.
+  freeze_all = bool(cfg.get("freeze_backbones", False))
+  warm = int(cfg["image_epochs"]) if freeze_all else int(cfg.get("warm_epochs", 0))
   print(f"\n=== phase A warm: image branch, trunk frozen, {warm} epochs ===")
   run_phase(alp, "A", warm, opt_a, loaders, device, num_classes, coef,
             base_key, other_key, savedir, history, frozen_trunks=True)
 
-  # Release the image trunk for the rest of phase A. This is the step the
-  # frozen-trunk run could not take, and it is where the image branch's
-  # accuracy actually comes from.
-  for prm in alp.img_tree.backbone.parameters():
-    prm.requires_grad = True
-  opt_a2 = torch.optim.AdamW([
-      {"params": alp.img_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
-      {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_joint["addon"])},
-      {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_joint["prototype"])},
-  ], weight_decay=float(cfg.get("weight_decay", 0.0)))
-  rest = int(cfg["image_epochs"]) - warm
-  print(f"\n=== phase A joint: image branch, trunk training, {rest} epochs ===")
-  run_phase(alp, "A", rest, opt_a2, loaders, device, num_classes, coef,
-            base_key, other_key, savedir, history, frozen_trunks=False)
+  if not freeze_all:
+    # Release the image trunk for the rest of phase A -- where the image
+    # branch's accuracy actually comes from.
+    for prm in alp.img_tree.backbone.parameters():
+      prm.requires_grad = True
+    opt_a2 = torch.optim.AdamW([
+        {"params": alp.img_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
+        {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_joint["addon"])},
+        {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_joint["prototype"])},
+    ], weight_decay=float(cfg.get("weight_decay", 0.0)))
+    rest = int(cfg["image_epochs"]) - warm
+    print(f"\n=== phase A joint: image branch, trunk training, {rest} epochs ===")
+    run_phase(alp, "A", rest, opt_a2, loaders, device, num_classes, coef,
+              base_key, other_key, savedir, history, frozen_trunks=False)
 
   # -- threshold ----------------------------------------------------------
   print("\nmeasuring acc_l from the trained image branch (val)...")
@@ -226,11 +231,16 @@ def main():
   # -- phase B: both branches ---------------------------------------------
   if not cfg.get("freeze_modality", True):
     alp.modality_weights.requires_grad_(True)
-  for prm in alp.gen_tree.backbone.parameters():
-    prm.requires_grad = True
-  groups = [
-      {"params": alp.img_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
-      {"params": alp.gen_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
+  if not freeze_all:
+    for prm in alp.gen_tree.backbone.parameters():
+      prm.requires_grad = True
+  groups = []
+  if not freeze_all:
+    groups += [
+        {"params": alp.img_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
+        {"params": alp.gen_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
+    ]
+  groups += [
       {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_joint["addon"])},
       {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_joint["prototype"])},
       {"params": alp.gen_tree.add_on_layers.parameters(), "lr": float(lr["addon"])},
@@ -243,7 +253,7 @@ def main():
         f"(modality weights {'trainable' if alp.modality_weights.requires_grad else 'frozen'}) ===")
   run_phase(alp, "B", int(cfg["joint_epochs"]), opt_b, loaders, device,
             num_classes, coef, base_key, other_key, savedir, history,
-            frozen_trunks=False)
+            frozen_trunks=freeze_all)
 
   # -- finish --------------------------------------------------------------
   alp.clip_modality_weights()
