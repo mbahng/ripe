@@ -57,7 +57,7 @@ def ortho(vectors):
   return torch.norm(gram, p=2) / (n * (n - 1))
 
 
-def losses(alp, logits, info, y, coef, phase):
+def losses(alp, logits, info, y, coef, phase, image_coef=None):
   """The paper's terms. In phase A the genetic branch is inert -- sigma(m) = 0
   everywhere -- so its orthogonality and variability carry no gradient and are
   left out rather than computed and discarded."""
@@ -69,10 +69,15 @@ def losses(alp, logits, info, y, coef, phase):
 
   maps = info.get("activation_maps") or {}
   if phase == "A":
-    total = total + float(coef.get("orthogonality_image", 0.0)) * ortho(
+    # Phase A *is* an image ProtoTree, so it takes the image tree's own
+    # coefficients. Using the genetic tree's (variability 0.1 against 0.414)
+    # left it at 0.7550 where that tree reaches 0.7759 -- the same mismatch
+    # that cost it accuracy through the learning rates.
+    ic = image_coef or coef
+    total = total + float(ic.get("orthogonality_image", ic.get("orthogonality", 0.0))) * ortho(
         alp.img_tree.prototype_vectors)
     if "img" in maps:
-      total = total + float(coef.get("variability", 0.0)) * alp.variability_loss(maps["img"])
+      total = total + float(ic.get("variability", 0.0)) * alp.variability_loss(maps["img"])
   else:
     total = total + float(coef.get("orthogonality", 0.0)) * ortho(
         alp.gen_tree.prototype_vectors)
@@ -87,7 +92,8 @@ def losses(alp, logits, info, y, coef, phase):
 
 
 def run_phase(alp, name, epochs, opt, loaders, device, num_classes, coef,
-              base_key, other_key, savedir, history, frozen_trunks=True):
+              base_key, other_key, savedir, history, frozen_trunks=True,
+              image_coef=None):
   """One training phase. Leaves are fitted by the derivative-free update in
   every phase, as in a normal ProtoTree."""
   for epoch in range(epochs):
@@ -106,7 +112,7 @@ def run_phase(alp, name, epochs, opt, loaders, device, num_classes, coef,
       base, other = batch[base_key].to(device), batch[other_key].to(device)
       y = batch["y"].to(device)
       logits, info = alp(base, other, want_maps=True)
-      total, parts = losses(alp, logits, info, y, coef, name)
+      total, parts = losses(alp, logits, info, y, coef, name, image_coef)
       opt.zero_grad()
       total.backward()
       opt.step()
@@ -189,10 +195,12 @@ def main():
   # past 0.5 by epoch 10.
   lr = cfg["lr"]
   ilr_warm, ilr_joint = cfg["image_lr_warm"], cfg["image_lr_joint"]
+  image_coef = cfg.get("image_loss")
+  image_wd = float(cfg.get("image_weight_decay", cfg.get("weight_decay", 0.0)))
   opt_a = torch.optim.AdamW([
       {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_warm["addon"])},
       {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_warm["prototype"])},
-  ], weight_decay=float(cfg.get("weight_decay", 0.0)))
+  ], weight_decay=image_wd)
   # freeze_backbones: true keeps both trunks frozen for the whole run. That is
   # the literal "load and freeze" setup; it caps the image branch at ~0.195,
   # for the reason in the module docstring. false runs the reference schedule:
@@ -201,7 +209,8 @@ def main():
   warm = int(cfg["image_epochs"]) if freeze_all else int(cfg.get("warm_epochs", 0))
   print(f"\n=== phase A warm: image branch, trunk frozen, {warm} epochs ===")
   run_phase(alp, "A", warm, opt_a, loaders, device, num_classes, coef,
-            base_key, other_key, savedir, history, frozen_trunks=True)
+            base_key, other_key, savedir, history, frozen_trunks=True,
+            image_coef=image_coef)
 
   if not freeze_all:
     # Release the image trunk for the rest of phase A -- where the image
@@ -212,11 +221,12 @@ def main():
         {"params": alp.img_tree.backbone.parameters(), "lr": float(cfg["backbone_lr"])},
         {"params": alp.img_tree.add_on_layers.parameters(), "lr": float(ilr_joint["addon"])},
         {"params": [alp.img_tree.prototype_vectors], "lr": float(ilr_joint["prototype"])},
-    ], weight_decay=float(cfg.get("weight_decay", 0.0)))
+    ], weight_decay=image_wd)
     rest = int(cfg["image_epochs"]) - warm
     print(f"\n=== phase A joint: image branch, trunk training, {rest} epochs ===")
     run_phase(alp, "A", rest, opt_a2, loaders, device, num_classes, coef,
-              base_key, other_key, savedir, history, frozen_trunks=False)
+              base_key, other_key, savedir, history, frozen_trunks=False,
+              image_coef=image_coef)
 
   # -- threshold ----------------------------------------------------------
   print("\nmeasuring acc_l from the trained image branch (val)...")

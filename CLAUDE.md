@@ -835,12 +835,27 @@ the ALP removes that bound in principle, so it was worth one end-to-end run:
 both add-on stacks, both prototype layers, the leaves and the modality weights
 fresh, trunks loaded from the classifier checkpoints.
 
-Result: **0.7756 val / 0.7771 test at 14.4% success**, against 0.8053 test for
-the inherited-and-frozen `alpN_t0.9_balleaf`. Phase A's image branch reached
-0.7550 (reference tree: 0.7759) and phase B peaked at 0.7873. Removing the
-ceiling did not help, because what replaces the frozen branch is a *worse*
-image branch. This is the third independent test of a trainable image side --
-0.7800 (G), 0.7947 (L), 0.7771 (scratch) -- all below the frozen result.
+Result, three ways:
+
+| from-scratch variant | test | success |
+|---|---|---|
+| genetic loss coefficients | 0.7771 | 14.4% |
+| image-tree loss coefficients in phase A | 0.7679 | 13.7% |
+| trunks frozen throughout (the literal "load and freeze") | 0.3626 | 2.5% |
+
+against 0.8053 test for the inherited-and-frozen `alpN_t0.9_balleaf`. Removing
+the ceiling did not help, because what replaces the frozen branch is a *worse*
+image branch -- phase A caps at 0.750-0.755 against the reference tree's
+0.7759. This is the third, fourth and fifth independent test of a trainable
+image side (0.7800 G, 0.7947 L), all below the frozen result.
+
+**Phase A's loss coefficients do not matter**, which is worth recording because
+the mismatch looked exactly like the learning-rate one that did. Phase A is an
+image ProtoTree but was running the genetic tree's coefficients (variability
+0.1 against 0.414) and weight decay 1e-3 against the image tree's 0. Giving it
+the image tree's own recipe moved phase A 0.7550 -> 0.7504 and the final result
+0.7771 -> 0.7679. The learning rates mattered enormously (0.186 -> 0.75); the
+loss coefficients do not.
 
 **The trunks cannot be frozen, run end to end both ways.**
 
