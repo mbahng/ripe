@@ -220,6 +220,23 @@ def main():
                         metric=leaf_metric)
   if leaf_metric != "plain":
     print(f"  acc_l measured as {leaf_metric} per-leaf accuracy")
+  # keep_top_leaves: hand image only the K best leaves, ranked by acc_l, rather
+  # than every leaf clearing a threshold. Needed because balanced acc_l is
+  # degenerate -- 1.0 on a pure leaf and under 0.5 on any mixed one -- so no
+  # threshold can select a subset of the pure ones. Fewer image leaves means
+  # more genetic routing: higher accuracy, lower success rate. The frontier is
+  # in CLAUDE.md; 97 leaves gives 15.9% success, 50 gives 9.4%, 35 gives 6.4%.
+  # Rewritten as (total, total) / (0, total) so the caller's correct/total
+  # comparison against any threshold in (0, 1) selects exactly those K.
+  top_k = cfg.get("keep_top_leaves")
+  if top_k:
+    ranked = sorted((k for k, (_, t) in stats.items() if t > 0),
+                    key=lambda k: -(stats[k][0] / stats[k][1]))
+    keep = set(ranked[:int(top_k)])
+    for k, (_, t) in stats.items():
+      stats[k] = [t if k in keep else 0, t]
+    print(f"  keeping the top {int(top_k)} leaves by acc_l of {len(ranked)} reached")
+
   reached = sum(1 for _, t in stats.values() if t > 0)
   overall = sum(c for c, _ in stats.values()) / max(1, sum(t for _, t in stats.values()))
   print(f"  {reached}/{len(stats)} leaves reached; image tree {init_split} accuracy {overall:.4f}")

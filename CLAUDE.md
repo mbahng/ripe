@@ -888,6 +888,50 @@ tree's rates for the image warm phase left it at 0.186 by epoch 14, where the
 image tree's own warm rates (prototype 0.0101, 3x higher) reach 0.0387 by
 epoch 1 against 0.0083.
 
+### The accuracy / success-rate frontier (`keep_top_leaves`)
+
+Pinning t=0.9 pins the success rate near 17%, and *that* is what produced the
+0.800-0.809 plateau across thirteen configurations -- not a limit of the
+method. Releasing it moves the result immediately. `keep_top_leaves: K` hands
+image only the K best leaves by `acc_l` instead of every leaf clearing a
+threshold, which is necessary because balanced `acc_l` is degenerate (1.0 on a
+pure leaf, under 0.5 on any mixed one) so no threshold selects a subset of the
+pure ones.
+
+| configuration | test hard | success | test soft |
+|---|---|---|---|
+| K=97 (the t=0.9 balanced selector) | 0.8053 | 17.0% | 0.8262 |
+| K=50 | 0.8180 | 8.7% | 0.8398 |
+| **K=35** | **0.8400** | **5.5%** | 0.8622 |
+| K=25 | 0.8241 | 5.4% | 0.8513 |
+| K=15 | 0.8325 | 4.3% | 0.8527 |
+| K=35, 260 epochs | 0.8256 | 7.1% | 0.8508 |
+| K=35, pretrained genetic | 0.7939 | 6.6% | 0.8112 |
+
+for reference: genetic tree alone 0.9029 at 0% success, image tree 0.7777 at
+100%.
+
+**The frontier peaks at K=35 and the lever is exhausted there.** Below 35 you
+give up almost no further success rate (5.5% -> 4.3%) and gain no accuracy;
+K=25 and K=15 both land *under* K=35.
+
+**More epochs do not help, and 0.8437 was partly luck.** K=35 at 260 epochs
+reaches 0.8256 test against 0.8400 for the same configuration at 80, while
+train NLL keeps falling 0.480 -> 0.367. Overfitting, not undertraining, even
+with the genetic branch owning 85-87% of the nodes. Note also that the
+260-epoch run peaked at 0.8332 val against its 80-epoch predecessor's 0.8437
+on identical settings -- run-to-run spread at this operating point is worth
+about a point, so treat 0.84 as the value, not 0.8437.
+
+**Pretrained genetic loses a third time** (0.7939). It has now been tested at
+17%, 5.5% and the balanced-selector operating points; the prototypes stay
+anchored to the splits they made in their own tree no matter how much of the
+fused tree is genetic. Always `random_init: true`.
+
+What still bounds this: the fused genetic branch reaches ~0.83 even owning 87%
+of the nodes, against 0.9029 for the same tree standing alone. Closing *that*
+gap is what another point of accuracy would require.
+
 ### Per-sample deferral: a frontier, but not ALP
 
 Deferring *per sample* -- run the image tree, send the least-confident fraction

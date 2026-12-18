@@ -1,0 +1,56 @@
+name: alpT_top25
+seed: 0
+n_gpus: 1
+image_tree:
+  config: saved/backbones/prototree_img_resnet34_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/prototree_img_resnet34_bioscan1m/model.pt
+genetic_tree:
+  config: saved/backbones/prototree_gen_bioscan1m_1024/cfg.yml
+  checkpoint: saved/backbones/prototree_gen_bioscan1m_1024/model.pt
+  random_init: true
+base_modality: image
+modality_threshold: 0.5
+tau: 3.0
+init_split: val
+epochs: 80
+modality_warmup_epochs: 1000000
+weight_decay: 0.001
+project: true
+lr:
+  backbone: 0.000336167
+  addon: 0.000336167
+  prototype: 0.00336167
+  modality: 0.01
+loss:
+  nll: 1.0
+  cluster: -0.8
+  variability: 0.1
+  orthogonality: 300.0
+  routing: -0.01
+  modality_depth: 0.0
+dataset_override:
+  train:
+    batch_size: 48
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+    shuffle: true
+  val:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+  test:
+    batch_size: 96
+    num_workers: 4
+    persistent_workers: false
+    pin_memory: true
+    subsample: 1.0
+gen_augmentation:
+  gen_insertion: 2
+  gen_deletion: 2
+  gen_substitution: 3
+leaf_accuracy_metric: balanced
+keep_top_leaves: 25
