@@ -1,0 +1,49 @@
+# CAL sweep on bioscan1m.
+#
+# driver: train_cal.py -- CAL fuses two finished ProtoPNets rather than
+# training one model from a config, so it does not go through main.py.
+#
+# The metric is a *combined* score, not accuracy. CAL can trivially maximise
+# either axis alone -- abstain always for 100% success at the image model's
+# accuracy, or never for the fused accuracy at 0% success -- so optimising
+# accuracy would just rediscover one endpoint. val.cal_score is
+# ((accuracy - 0.85) * success_rate) / 0.06, which is only large when both are.
+name: cal_bioscan1m
+base_config: setup/cfg/cal/cal_bioscan1m.yml
+driver: train_cal.py
+entity: bahngmc-duke-university
+project: multimodal_protopnets
+method: bayes
+metric:
+  name: val.cal_score
+  goal: maximize
+parameters:
+  # the frontier knob: l_margin drives sigma(m) -> 1 and with it the collapse
+  # to image-only, so this is the parameter that decides where on the
+  # accuracy/success curve a trial lands
+  loss.margin:
+    distribution: log_uniform_values
+    min: 1.0e-05
+    max: 0.05
+  loss.modality:
+    distribution: log_uniform_values
+    min: 1.0e-05
+    max: 0.05
+  loss.predictor:
+    distribution: log_uniform_values
+    min: 0.1
+    max: 10.0
+  lr:
+    distribution: log_uniform_values
+    min: 1.0e-04
+    max: 1.0e-02
+  # the conformal confidence used *during* training; the final report sweeps
+  # alpha separately, so this only sets which point the training signal targets
+  alpha:
+    values: [0.01, 0.05, 0.1, 0.2]
+  modality_init:
+    distribution: uniform
+    min: -2.0
+    max: 2.0
+  epochs:
+    value: 20

@@ -130,6 +130,28 @@ def main():
   opt = torch.optim.AdamW([{"params": trainable, "lr": float(cfg["lr"])}],
                           weight_decay=float(cfg.get("weight_decay", 0.0)))
 
+  # Sweep support. sweep.py bakes log.wandb into the generated trial config and
+  # relies on the trial reporting a flat "<split>.<name>" metric; this driver
+  # does not go through Logger, so it does its own wandb.init and logging.
+  wandb_cfg = (cfg.get("log") or {}).get("wandb") or {}
+  wb = None
+  if wandb_cfg.get("enabled"):
+    import wandb
+    wb = wandb.init(entity=wandb_cfg.get("entity") or None,
+                    project=wandb_cfg.get("project") or None,
+                    config=cfg, dir="saved", resume="allow")
+    print(f"wandb run {wb.id}", flush=True)
+
+  def cal_score(acc, succ):
+    """What the sweep optimises. CAL is only interesting when accuracy *and*
+    success rate are both high -- maximising either alone is trivial (abstain
+    always, or never). This is the reference's combined score: accuracy above
+    the 0.85 bar, weighted by the fraction of samples achieved without
+    genetics. Negative when accuracy is below the bar, so a model that abstains
+    everywhere at 0.80 scores worse than one that abstains rarely at 0.86.
+    """
+    return ((acc - 0.85) * succ) / 0.06
+
   history = []
   for epoch in range(int(cfg["epochs"])):
     # Recalibrate against the current h_hat before using delta for anything.
@@ -176,6 +198,10 @@ def main():
           f"success {m['success_rate']*100:.1f}%  "
           f"delta {m['mean_delta']:.3f}  sig(m) {m['mean_sigma_m']:.3f}  "
           f"{m['time']:.0f}s", flush=True)
+    m["cal_score"] = cal_score(m["deployed_balanced_accuracy"], m["success_rate"])
+    if wb is not None:
+      wb.log({f"val.{k}": v for k, v in m.items() if isinstance(v, (int, float))},
+             step=epoch)
     json.dump(history, open(os.path.join(savedir, "history.json"), "w"), indent=1)
     torch.save(model.state_dict(), os.path.join(savedir, "model.pt"))
 
@@ -194,6 +220,13 @@ def main():
           f"coverage {entry['coverage']:.4f} (nominal {1-float(a):.2f})")
   json.dump(final, open(os.path.join(savedir, "final.json"), "w"), indent=1)
   torch.save(model.state_dict(), os.path.join(savedir, "model.pt"))
+  if wb is not None:
+    best = max(final["alpha_sweep"].values(),
+               key=lambda e: cal_score(e["deployed_balanced_accuracy"], e["success_rate"]))
+    wb.log({f"test.{k}": v for k, v in best.items() if isinstance(v, (int, float))} |
+           {"test.cal_score": cal_score(best["deployed_balanced_accuracy"],
+                                        best["success_rate"])})
+    wb.finish()
 
 
 if __name__ == "__main__":

@@ -169,8 +169,12 @@ def write_trial_config(spec, overrides):
   return out_path
 
 
-def run_trial(trial_cfg, budget):
-  """Run main.py on ``trial_cfg``, stopping it after ``budget`` seconds.
+def run_trial(trial_cfg, budget, driver="main.py"):
+  """Run ``driver`` on ``trial_cfg``, stopping it after ``budget`` seconds.
+
+  ``driver`` is main.py for anything that goes through Trainer/Logger. CAL has
+  its own top-level driver (train_cal.py) because it trains a pair of finished
+  ProtoPNets rather than one model from a config, so the spec can name it.
 
   Returns main.py's exit code, or 0 if the trial was stopped on its budget: a
   nonzero exit reads as a failed run to the agent, and agents give up after
@@ -182,7 +186,7 @@ def run_trial(trial_cfg, budget):
   so wandb's own atexit hook is the only thing that finalises the run; killed
   outright it would be left dangling. SIGKILL is only the backstop.
   """
-  proc = subprocess.Popen([sys.executable, "main.py", "--cfg", str(trial_cfg)])
+  proc = subprocess.Popen([sys.executable, driver, "--cfg", str(trial_cfg)])
   if budget is None:
     return proc.wait()
 
@@ -233,7 +237,7 @@ def main():
       budget = float(os.environ[_TRIAL_SECONDS_VAR])
     trial_cfg = write_trial_config(spec, overrides)
     print(f"Trial config: {trial_cfg}", flush=True)
-    sys.exit(run_trial(trial_cfg, budget))
+    sys.exit(run_trial(trial_cfg, budget, spec.get("driver", "main.py")))
 
   # A floor set before the first wandb call, so nothing lands at the repo root
   # even in the window before the sweep id exists and the precise directory
