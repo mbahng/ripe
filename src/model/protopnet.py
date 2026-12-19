@@ -6,6 +6,7 @@ from .resnet import ResNet, BasicBlock, Bottleneck
 from .vgg import VGG
 from .densenet import DenseNet, densenet_cfgs
 from .convnext import ConvNeXt
+from .geneticcnn import GeneticCNN2D
 from ..receptive_field import compute_proto_layer_rf_info_v2
 
 class ProtoPNet(nn.Module): 
@@ -46,9 +47,18 @@ class ProtoPNet(nn.Module):
                                  num_classes=0, pretrained=backbone)
       case "convnext_tiny" | "convnext_small" | "convnext_base":
         self.backbone = ConvNeXt(variant=backbone, num_classes=0, pretrained=True)
+      case "geneticcnn":
+        # The DNA "image" is (4, 1, length), so img_size carries the barcode
+        # length here rather than a square side, exactly as in ProtoTree. The
+        # trunk emits (B, 64, 1, length // 18) -- 40 latent positions at length
+        # 720 -- which the prototype layer treats as it treats image patches,
+        # so a prototype is a sequence motif.
+        self.backbone = GeneticCNN2D(length=img_size, class_count=0,
+                                     include_connected_layer=False)
       case _: 
         raise ValueError(
-          f"Backbone {backbone!r} not valid. Choose a resnet, vgg, densenet or convnext variant. ")
+          f"Backbone {backbone!r} not valid. Choose a resnet, vgg, densenet, "
+          "convnext variant or geneticcnn. ")
 
     if backbone_checkpoint:
       # Weights from training this backbone as a plain classifier on the same data.

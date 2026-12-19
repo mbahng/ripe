@@ -1,0 +1,33 @@
+# CAL -- Conformal Abstention Learning -- on BIOSCAN-1M.
+#
+# Ensembles a trained image ProtoPNet and a trained genetic ProtoPNet by a
+# class-wise weighted average of logits, and uses split conformal prediction on
+# a learned genetic-logit predictor to decide per sample whether genetics could
+# change the image model's answer. If not, it abstains: that sample is a
+# "success".
+#
+# sigma(m) weights IMAGE here, the opposite of ALP. The paper uses both
+# conventions in its two sections; do not copy signs between them.
+name: cal_bioscan1m
+seed: 0
+image_model:
+  config: saved/backbones/protopnet_img_resnet50_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/protopnet_img_resnet50_bioscan1m/model.pt
+genetic_model:
+  config: saved/backbones/protopnet_gen_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/protopnet_gen_bioscan1m/model.pt
+modality_init: 0.0          # sigma(0) = 0.5, no prior toward either modality
+alpha: 0.05                 # conformal confidence used during training
+per_class_delta: true       # one radius per logit (the reference's "individual")
+epochs: 30
+lr: 1.0e-3
+weight_decay: 0.0
+loss:
+  modality: 0.01            # l_modality is negative; positive coefficient pushes to image
+  margin: 0.01
+  predictor: 1.0
+report_alphas: [0.01, 0.05, 0.1, 0.2]
+dataset_override:
+  train: {batch_size: 48, num_workers: 8, persistent_workers: true, pin_memory: true, subsample: 1.0, shuffle: true}
+  val:   {batch_size: 96, num_workers: 8, persistent_workers: true, pin_memory: true, subsample: 1.0}
+  test:  {batch_size: 96, num_workers: 8, persistent_workers: true, pin_memory: true, subsample: 1.0}

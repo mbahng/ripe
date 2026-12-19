@@ -35,6 +35,25 @@ class GeneticCNN2D(nn.Module):
     """
     return 64
 
+  def conv_info(self):
+    """Kernel sizes, strides and paddings along the sequence axis, in order.
+
+    ProtoPNet needs these to map a latent position back to the span of input it
+    sees; ProtoTree does not, which is why this was never required before. The
+    DNA "image" is (4, 1, L), so only the width axis moves -- every entry is the
+    width component of the corresponding 2D op. forward() applies
+    conv1 -> pool3 -> conv2 -> pool3 -> conv3 -> pool, and the receptive-field
+    walk needs each of those six, not just the convolutions.
+    """
+    #        conv1 pool3 conv2 pool3 conv3 pool
+    sizes   = [3,    3,    3,    3,    3,    2]
+    strides = [1,    3,    1,    3,    1,    2]
+    pads    = [1,    0,    1,    0,    1,    0]
+    return sizes, strides, pads
+
+  def num_layers(self):
+    return 3
+
   def forward(self, x):
     x = self.pool3(F.relu(self.conv1(x)))
     x = self.pool3(F.relu(self.conv2(x)))
