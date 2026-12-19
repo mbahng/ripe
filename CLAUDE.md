@@ -1045,10 +1045,31 @@ i.e. predicting the genetic model's output from image features with R^2 ~ 0.98
 is not, so **CAL's abstention test is too conservative to trade off smoothly
 here**. The architecture is fine; the predictor is the bottleneck.
 
-The untried lever is the reference's other mode, `m_cp-protopnet_predictor`:
-predict the genetic *prototype activations* (bounded in [0, 1], and clamped
-there) rather than the unbounded logits, and propagate through the genetic
-last layer. Bounded targets should give a far tighter radius.
+**The activation route does not rescue it either -- tested.** The reference's
+other mode predicts the genetic *prototype activations*, which are cosine
+similarities in [0, 1], so the interval can be clamped and the induced logit
+bound is tight by construction. Implemented
+(`ConformalAbstention.activation_bounds_to_logit_margins`, the reference's
+`v_star_all_with_logits` written out) and measured: activation h_hat reaches
+rmse 0.189, giving delta_act 0.24-0.56 on a target that lives in [0, 1]. The
+interval covers most of the range, so the clamp buys nothing, and the result
+is identical -- **0% success at every sigma < 1.0 and every alpha in
+{0.01, 0.05, 0.1, 0.2}**.
+
+So both parameterisations fail the same way, for the same reason: the genetic
+model's output is not predictable from image features (logits rmse 19 against
+std 15.4; activations rmse 0.19 on [0, 1]). The conformal bound is therefore
+vacuous and the only abstention available is the degenerate one, sigma -> 1,
+which discards genetics and returns the image model.
+
+**Conclusion: CAL cannot produce a smooth accuracy/success frontier on this
+dataset.** Not a bug in the implementation -- the fusion is exact at both
+endpoints, coverage is nominal at every alpha, and the same result appears in
+two independent parameterisations. It is a property of the data: CAL's
+abstention test asks whether the image model can *bound what the genetic model
+would say*, and here it cannot. The useful operating points are the two
+endpoints -- 0.9815 fused at 0% success (sigma 0.35), or 0.8513 at 100%
+(sigma 1.0) -- with nothing in between.
 
 ### Two deviations from protopnext-image-genetic's `cal/`
 
