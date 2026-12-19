@@ -51,6 +51,12 @@ run:
       pin_memory: true
     modality: dna
     dna_length: 720
+    augmentation:
+      color_jitter: 0.1
+      crop: 0.8
+      hflip: 0.5
+      rotation: 180
+      vflip: 0.5
   epoch: 0
   warm_epochs: 5
   joint_epochs: 80
