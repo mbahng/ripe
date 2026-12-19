@@ -116,6 +116,10 @@ run:
       lr: 0.0001
   log:
     abandon: null
+    checkpoint:
+      every: 5
+      model: true
+      optimizer: false
   push_visualize_every: 0
 log:
   savedir: ''
