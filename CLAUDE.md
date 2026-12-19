@@ -956,6 +956,80 @@ and margin all matched it and were worse at 50%. The oracle reaches 0.9687 at a
 tree's errors are confidently wrong and nothing in its internal state separates
 them.
 
+## CAL (Conformal Abstention Learning)
+
+`train_cal.py` + `src/model/cal.py`. Ensembles an image and a genetic
+*ProtoPNet* by a class-wise weighted average of logits, and uses split
+conformal prediction on a learned genetic-logit predictor to decide per sample
+whether genetics could change the image model's answer. If it could not, the
+model abstains and the sample counts as a success.
+
+**`sigma(m)` weights IMAGE here**, the opposite of ALP, and `m` is per *class*
+rather than per tree node. The paper uses both conventions in its two sections;
+flipping signs between them is required, not optional.
+
+### Results on bioscan1m (test balanced accuracy)
+
+| margin coeff | deployed | success | coverage @ a=0.05 |
+|---|---|---|---|
+| **0.01** | **0.8523** | **100.0%** | 0.9469 |
+| 0.001 | 0.8497 | 99.8% | 0.9464 |
+| 0 (modality 0 too) | 0.8501 | 99.8% | 0.9464 |
+| CE only (margin 0, modality 0) | ~0.92 | 0.0% | - |
+
+Inputs, both trained for this: image ProtoPNet resnet50 **0.8597** val, genetic
+ProtoPNet geneticcnn **0.9620** val. Both beat their ProtoTree counterparts
+(0.7777, 0.8958), so CAL starts from a stronger base than ALP -- and CAL at
+0.8523/100% dominates ALP's best of 0.8442 at ~5% success.
+
+**Conformal coverage is correct**: 0.9908 / 0.9469 / 0.8955 / 0.7948 against
+nominal 0.99 / 0.95 / 0.90 / 0.80, so the guarantee the abstention rests on
+holds even though the per-logit intervals are uncorrected for multiple testing,
+exactly as the paper predicts.
+
+**CAL collapses to image-only, and `l_margin` is why -- not `l_modality`.**
+The obvious suspect is the modality term, which explicitly pushes sigma(m) up.
+It is not: with lambda_1 = 0, sigma(m) still runs 0.51 -> 0.97. Maximising the
+worst-case margin *is* achieved by sending sigma(m) -> 1, because that zeroes
+the genetic weight (1 - sigma) and the perturbation with it. The margin loss
+and the abstention objective are the same quantity, so the method's own
+training signal drives it to the trivial solution where the fused model is the
+image model. Turning both off leaves CE, which prefers genetics (the stronger
+branch) and gives ~0.92 at 0% success. The frontier is traced by lambda_2.
+
+### Two deviations from protopnext-image-genetic's `cal/`
+
+- It copies `h^(I)`'s weights into the genetic-logit predictor as the paper
+  specifies, then **immediately overwrites them with `kaiming_uniform_`** --
+  the copy is dead code and the init is random. We follow the paper.
+- It calibrates once, but `h_hat` trains throughout, so the radius describes a
+  predictor that no longer exists. We recalibrate every epoch, and calibrate on
+  val while reporting coverage on test so the coverage check is honest rather
+  than a restatement of the quantile.
+
+### Harness gotchas found while setting this up
+
+- **`Logger` reads top-level `cfg["log"]`, not `cfg["run"]["log"]`.** Anything
+  set under `run.log` is silently ignored. This cost three retrains:
+  `checkpoint.every` of 5 and then 1 both still wrote only epochs 0 and 50,
+  because the top-level block said 50. `log.abandon` lives in the same place,
+  so a config setting it under `run.log` has **no abandon gate at all**.
+- **ProtoPNet needs `conv_info()`**, which `GeneticCNN2D` lacked (ProtoTree
+  only needs `out_channels`). Added, along with `num_layers()`.
+- **Prototype visualisation crashes on DNA**: `_displayable` denormalises with
+  3-channel ImageNet statistics against a (4, 1, L) tensor. Set
+  `push_visualize_every: 0` -- a barcode prototype is a sequence motif, not a
+  patch.
+- **`cfg["augmentation"]` is required even in dna mode.** `_bioscan` builds the
+  image transform pipeline unconditionally; removing the block raises KeyError.
+- **ProtoPNet accuracy arrives in the last-only phase.** The genetic model went
+  0.4522 at epoch 50 to 0.9620 at 95, so a coarse checkpoint interval loses the
+  model entirely.
+- **The cluster's oh-my-zsh now prompts to update at login** and swallows the
+  `srun` typed behind it. The allocation still succeeded, so the pane looked
+  idle while actually sitting on the compute node -- `squeue -u mb625` is the
+  check, not the pane.
+
 ## Resuming
 
 `python main.py --cfg saved/<name>/cfg.yml --resume`. `Config._prepare_cfg_from_checkpoint`
