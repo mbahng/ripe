@@ -114,19 +114,13 @@ run:
       name: adam
       checkpoint: ''
       lr: 0.0001
-  log:
-    abandon: null
-    checkpoint:
-      every: 1
-      model: true
-      optimizer: false
   push_visualize_every: 0
 log:
   savedir: ''
   track:
     every: 1
   checkpoint:
-    every: 50
+    every: 1
     model: true
     optimizer: false
   diagnose:
