@@ -1,0 +1,82 @@
+name: prototree_geneticcnn_bioscan1m
+base_config: setup/cfg/prototree/prototree_geneticcnn_bioscan1m.yml
+entity: "bahngmc-duke-university"
+project: "multimodal_protopnets"
+
+method: bayes
+metric:
+  name: val.hard_balanced_accuracy
+  goal: maximize
+
+parameters:
+  # --- architecture: the prime suspects -------------------------------------
+  # proto_channels 0 means "whatever the trunk emits", which is 64 for
+  # GeneticCNN2D against resnet34's 512. That packed 1023 prototypes into a
+  # 64-dim space, where at most 64 can be mutually orthogonal -- while the
+  # inherited orthogonality term penalised an overlap that is geometrically
+  # forced. The add-on layer can project up, so this is swept rather than
+  # inherited. ALP only needs the two trees to agree on depth and class count,
+  # not on channel width, so this stays free.
+  run.model.proto_channels:
+    values: [64, 128, 256, 512]
+  run.model.num_addon_layers:
+    values: [1, 2]
+  # Mean of the k strongest latent positions. The DNA trunk emits 40 positions
+  # along the sequence (720 // 18) against an image's 7x7 = 49, so the image
+  # sweep's k range is roughly transferable, but it was never checked here.
+  run.model.k_for_topk:
+    values: [1, 3, 5]
+
+  # --- learning rates -------------------------------------------------------
+  # Bracketed *upward* from the inherited values, which are known to underfit:
+  # at those rates the tree reached train hard 0.3292 with NLL still falling at
+  # epoch 70, i.e. it never fit its own training data. The inherited backbone lr
+  # of 7e-5 was tuned for fine-tuning a pretrained resnet34; this trunk is 8k
+  # parameters trained from scratch and plausibly wants orders of magnitude
+  # more. Ranges are deliberately wide: the first sweep is the measurement, as
+  # the ConvNeXt sweeps had to learn the hard way.
+  run.optimizer.joint.backbone.lr:
+    distribution: log_uniform_values
+    min: 5.0e-05
+    max: 5.0e-03
+  run.optimizer.joint.addon.lr:
+    distribution: log_uniform_values
+    min: 1.0e-04
+    max: 1.0e-02
+  run.optimizer.joint.prototype.lr:
+    distribution: log_uniform_values
+    min: 1.0e-03
+    max: 5.0e-02
+
+  # --- loss coefficients ----------------------------------------------------
+  # Fitted to image-patch activation statistics in the source sweep; DNA motif
+  # activations have no reason to share them.
+  run.loss.orthogonality:
+    distribution: log_uniform_values
+    min: 1.0e-03
+    max: 5.0e-01
+  run.loss.cluster:
+    distribution: uniform
+    min: -1.5
+    max: -0.05
+
+  # --- pinned ---------------------------------------------------------------
+  # depth must stay 10: ALP puts one modality weight per internal node, so the
+  # genetic tree has to have the same node set as the image tree it fuses with.
+  run.model.depth:
+    value: 10
+  run.warm_epochs:
+    value: 15
+  run.joint_epochs:
+    value: 60
+
+  # A floor, not a filter. The inherited gate ("below 0.20 at epoch 14") killed
+  # the first run of this exact model while it was still climbing. At epoch 20
+  # the underfitting baseline was already at 0.2376, so 0.05 only catches runs
+  # that are genuinely broken.
+  log.abandon.epoch:
+    value: 20
+  log.abandon.metric:
+    value: val.hard_balanced_accuracy
+  log.abandon.below:
+    value: 0.05

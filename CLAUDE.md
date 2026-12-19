@@ -997,6 +997,59 @@ training signal drives it to the trivial solution where the fused model is the
 image model. Turning both off leaves CE, which prefers genetics (the stronger
 branch) and gives ~0.92 at 0% success. The frontier is traced by lambda_2.
 
+### Why the CAL frontier is not smooth: delta, not the loss coefficients
+
+A 49-trial Bayes sweep produced two clusters, not a curve -- 135 of 196
+(trial, alpha) points at the extremes, 8 in the 5-40% success band. Three
+things were wrong, and the third is the real one.
+
+**The sweep optimised the wrong knob.** `loss.margin` was swept as "the
+frontier knob". It is not: sigma(m) does not determine the success rate (at
+sigma 0.50-0.70, success ranges 0.0-94.9%), and alpha cannot trade accuracy
+for abstention either -- at sigma 0.35, success is **0% at every alpha from
+0.001 to 0.5**.
+
+**Training destroys the ensemble.** The *untrained* fusion is far better than
+anything the sweep found:
+
+| sigma (weights image) | 0.20 | **0.35** | 0.50 | 0.70 | 0.90 | 1.00 |
+|---|---|---|---|---|---|---|
+| fused accuracy | 0.9782 | **0.9815** | 0.9782 | 0.9260 | 0.8687 | 0.8513 |
+
+sigma=0 reproduces the genetic ProtoPNet exactly (0.9620) and sigma=1 the image
+one (0.8597), so the fusion arithmetic is right -- and the midpoint beats both.
+The sweep's best was 0.8957, because training drives sigma to 0.7-1.0 past the
+optimum. Note the logit scales differ sharply (image [-80, 79] std 4.3,
+genetic [-263, -130] std 15.4), so sigma = 0.5 is already genetic-dominated.
+
+**The real blocker is the conformal radius.** Abstention needs the fused top-2
+margin to exceed the worst-case perturbation `(1 - sigma) * delta`. Measured
+delta at alpha=0.05 is **49.8**, because h_hat plateaus at rmse ~19 against a
+genetic-logit std of 15.4 -- it barely beats predicting the mean. So nothing
+abstains until `(1 - sigma) <= 0.05`, which is why all 44 grid points with any
+abstention sit in sigma 0.95-1.00, and why the Pareto front jumps straight
+from 0.9815 at 0% success to 0.8588 at 85.7%.
+
+Scaling delta down simulates a better h_hat and shows exactly what is needed:
+
+| effective delta | sigma=0.35 | sigma=0.50 | sigma=0.70 |
+|---|---|---|---|
+| 49.8 (measured) | 0% | 0% | 0% |
+| 5.0 | 0% | 0% | **0.9242 @ 80.0%** |
+| 1.5 | **0.9618 @ 41.5%** | **0.9242 @ 87.2%** | 0.8893 @ 93.6% |
+
+**delta must fall ~10x, to about 5, before a useful frontier exists**, and
+~33x for a smooth one. That means h_hat rmse ~2 against a logit std of 15.4,
+i.e. predicting the genetic model's output from image features with R^2 ~ 0.98
+-- which is close to saying the genetic data is redundant. On this dataset it
+is not, so **CAL's abstention test is too conservative to trade off smoothly
+here**. The architecture is fine; the predictor is the bottleneck.
+
+The untried lever is the reference's other mode, `m_cp-protopnet_predictor`:
+predict the genetic *prototype activations* (bounded in [0, 1], and clamped
+there) rather than the unbounded logits, and propagate through the genetic
+last layer. Bounded targets should give a far tighter radius.
+
 ### Two deviations from protopnext-image-genetic's `cal/`
 
 - It copies `h^(I)`'s weights into the genetic-logit predictor as the paper
