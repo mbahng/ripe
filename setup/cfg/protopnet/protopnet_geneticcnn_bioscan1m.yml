@@ -116,6 +116,7 @@ run:
       lr: 0.0001
   log:
     abandon: null
+  push_visualize_every: 0
 log:
   savedir: ''
   track:
