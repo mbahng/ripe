@@ -64,9 +64,16 @@ class ConformalAbstention(nn.Module):
       self.gen_predictor.weight.copy_(img_ppnet.last_layer.weight)
       self.gen_predictor.bias.zero_()
 
+    # Alternative target: the genetic prototype activations rather than its
+    # logits. Bounded in [0, 1], so the conformal interval can be clamped and
+    # the resulting logit bound is tight by construction.
+    self.gen_act_predictor = nn.Linear(img_ppnet.num_prototypes,
+                                       gen_ppnet.num_prototypes)
+
   def forward(self, img: torch.Tensor, gen: torch.Tensor) -> Dict[str, torch.Tensor]:
     img_logits, img_dist = self.img_ppnet(img)
-    gen_logits, _ = self.gen_ppnet(gen)
+    gen_logits, gen_dist = self.gen_ppnet(gen)
+    gen_acts = self.gen_ppnet.distance_2_similarity(gen_dist)
     # ProtoPNet.forward returns distances; the activations the head consumes
     # are one transform away, so h_hat sees exactly what h^(I) sees.
     img_acts = self.img_ppnet.distance_2_similarity(img_dist)
@@ -77,7 +84,42 @@ class ConformalAbstention(nn.Module):
             "img_logits": img_logits,
             "gen_logits": gen_logits,
             "gen_predictions": gen_predictions,
+            "gen_activations": gen_acts,
+            "gen_act_predictions": self.gen_act_predictor(img_acts),
             "img_activations": img_acts}
+
+  # -- activation-space prediction -------------------------------------------
+
+  def activation_bounds_to_logit_margins(self, out, delta_act, k):
+    """Propagate a bound on the genetic *activations* through the genetic head.
+
+    Predicting genetic logits directly gives a radius of ~50, because the
+    logits are unbounded and cross-modally hard to predict; nothing abstains
+    until (1 - sigma) <= 0.05. Activations are cosine similarities in [0, 1],
+    so the interval can be clamped there, which bounds the radius by
+    construction rather than by how good h_hat happens to be.
+
+    The genetic logit is a linear map of the activations, so the extreme of
+    `W a` over a box is attained at a corner, coordinate by coordinate:
+    the predicted class k is hurt by taking the low end wherever its weight is
+    positive, every rival by taking the high end. This is the reference's
+    `v_star_all_with_logits`, written out.
+    """
+    W = self.gen_ppnet.last_layer.weight                 # (K, P)
+    a = out["gen_act_predictions"]                       # (B, P)
+    lo = (a - delta_act).clamp(0.0, 1.0)
+    hi = (a + delta_act).clamp(0.0, 1.0)
+    Wp, Wn = W.clamp(min=0), W.clamp(max=0)              # (K, P) each
+    worst_low = lo @ Wp.t() + hi @ Wn.t()                # (B, K) minimised
+    worst_high = hi @ Wp.t() + lo @ Wn.t()               # (B, K) maximised
+
+    is_k = torch.zeros_like(worst_low, dtype=torch.bool)
+    is_k[torch.arange(worst_low.shape[0], device=W.device), k] = True
+    worst_gen = torch.where(is_k, worst_low, worst_high)
+    w_img = torch.sigmoid(self.modality_weights).unsqueeze(0)
+    worst = w_img * out["img_logits"] + (1.0 - w_img) * worst_gen
+    margins = worst.gather(1, k.unsqueeze(1)) - worst
+    return margins.masked_fill(is_k, float("inf"))
 
   @torch.no_grad()
   def predict_gen_logits(self, img: torch.Tensor) -> torch.Tensor:
