@@ -117,7 +117,7 @@ run:
   log:
     abandon: null
     checkpoint:
-      every: 5
+      every: 1
       model: true
       optimizer: false
   push_visualize_every: 0
