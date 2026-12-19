@@ -1,0 +1,43 @@
+name: cal_g1e3
+seed: 0
+image_model:
+  config: saved/backbones/protopnet_img_resnet50_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/protopnet_img_resnet50_bioscan1m/model.pt
+genetic_model:
+  config: saved/backbones/protopnet_gen_bioscan1m/cfg.yml
+  checkpoint: saved/backbones/protopnet_gen_bioscan1m/model.pt
+modality_init: 0.0
+alpha: 0.05
+per_class_delta: true
+epochs: 25
+lr: 0.001
+weight_decay: 0.0
+loss:
+  modality: 0.0
+  margin: 0.001
+  predictor: 1.0
+report_alphas:
+- 0.01
+- 0.05
+- 0.1
+- 0.2
+dataset_override:
+  train:
+    batch_size: 48
+    num_workers: 8
+    persistent_workers: true
+    pin_memory: true
+    subsample: 1.0
+    shuffle: true
+  val:
+    batch_size: 96
+    num_workers: 8
+    persistent_workers: true
+    pin_memory: true
+    subsample: 1.0
+  test:
+    batch_size: 96
+    num_workers: 8
+    persistent_workers: true
+    pin_memory: true
+    subsample: 1.0
