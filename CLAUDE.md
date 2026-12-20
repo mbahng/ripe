@@ -1049,6 +1049,42 @@ read off. If interpretability of the modality choice is the point, CAL and ALP
 are the architectures; if the accuracy/cost frontier is the point, this
 dominates both by a wide margin.
 
+### The same deferral frontier for ProtoTree -- and the signal it needs
+
+Confidence deferral works for ProtoTrees too, but **only with a per-sample
+confidence signal**, and getting that right is the whole exercise.
+
+| success | 100% | 95% | 90% | 85% | 80% | 70% | 50% | 0% |
+|---|---|---|---|---|---|---|---|---|
+| **soft maxprob -> genetic** | 0.7777 | 0.8187 | 0.8494 | 0.8711 | 0.8894 | 0.9121 | **0.9256** | 0.9035 |
+| leaf maxprob (hard-routed) | 0.7777 | 0.7843 | 0.7899 | 0.7985 | 0.8048 | 0.8142 | 0.8376 | 0.9035 |
+| oracle | 0.7777 | 0.8284 | 0.8756 | 0.9221 | 0.9688 | 0.9620 | 0.9452 | 0.9035 |
+
+The curve **peaks at 0.9256 at 50% success, above both unimodal models**
+(image 0.7777, genetic 0.9035) -- the image tree is better than genetic on the
+specimens it is confident about. This reproduces the earlier per-sample
+deferral numbers recorded further down.
+
+**The confidence must come from soft routing, not the reached leaf.** A
+hard-routed ProtoTree answers from one leaf's distribution, and those
+distributions are nearly one-hot: across 11,651 test samples the leaf maxprob
+takes only **8 distinct values**. Every sample landing in a given leaf is
+therefore indistinguishable, maxprob and margin rank identically, and the
+frontier is almost flat (0.8376 at 50% success against 0.9256). The soft output
+-- the path-probability-weighted mixture the tree is *not* scored on -- takes
+11,607 distinct values and is what makes deferral work. Use soft routing for
+the decision, hard routing for the prediction.
+
+Path certainty (the product of the winning branch probability along the path)
+is a genuine per-sample signal but a much weaker one: 0.8698 at 50% success.
+
+**No ensemble gain, unlike ProtoPNet.** Sweeping the leaf-distribution mixture
+on val picks sigma = 0.0, i.e. pure genetic -- the image tree adds nothing to
+the genetic tree's answer, so "defer to fused" and "defer to genetic" are the
+same curve. For ProtoPNet the ensemble at sigma=0.35 reached 0.9815, well above
+either branch. That difference, not the deferral rule, is why the ProtoPNet
+frontier is ~6 points higher everywhere.
+
 ### Why the CAL frontier is not smooth: delta, not the loss coefficients
 
 A 49-trial Bayes sweep produced two clusters, not a curve -- 135 of 196
