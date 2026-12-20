@@ -997,6 +997,58 @@ training signal drives it to the trivial solution where the fused model is the
 image model. Turning both off leaves CE, which prefers genetics (the stronger
 branch) and gives ~0.92 at 0% success. The frontier is traced by lambda_2.
 
+### The multimodal ProtoPNet frontier that actually works: confidence deferral
+
+CAL asks whether the image model can *bound what the genetic model would say*.
+That is unanswerable here, so it has no dial. Asking instead whether the image
+model is confident *on this sample* is answerable from image features alone,
+and gives a smooth frontier that dominates CAL by ~8 points in the middle.
+
+Success rate = fraction of specimens classified without querying the barcode.
+Deferred samples are answered by the **fused** ensemble at sigma=0.35, which
+beats answering with the genetic model alone at every point.
+
+| success | 100% | 95% | 90% | 85% | 80% | 70% | 50% | 0% |
+|---|---|---|---|---|---|---|---|---|
+| **deferral (maxprob -> fused)** | 0.8513 | 0.8880 | 0.9132 | **0.9357** | 0.9506 | 0.9686 | 0.9765 | **0.9815** |
+| CAL, best available | 0.8513 | - | - | 0.8588 | - | - | - | 0.9815 |
+| oracle (defer exactly image's errors) | 0.8513 | 0.9060 | 0.9579 | 0.9862 | 0.9856 | 0.9854 | 0.9848 | 0.9815 |
+
+Reference points (test): image ProtoPNet 0.8513, genetic ProtoPNet 0.9648,
+**fused sigma=0.35 0.9815** -- the ensemble beats both unimodal models, and
+everything ALP produced (best 0.8442).
+
+**Deferral rules, all measured at ~85% success:**
+
+| rule | accuracy | note |
+|---|---|---|
+| maxprob | 0.9357 | |
+| margin (top1-top2) | 0.9360 | |
+| entropy | 0.9355 | |
+| **conformal set size** | **0.9392** @ 84.1% | best, *and* carries a coverage guarantee |
+| learned gate, 7 logit features | 0.9367 | no better than maxprob |
+| MLP gate, 2530 prototype activations | 0.9207 | **worse** than maxprob |
+| oracle | 0.9862 | |
+
+**Conformal set-size deferral is the one to use.** Split-conformal on the image
+model alone (LAC score), defer when the prediction set at level alpha is not a
+singleton. alpha is the dial, coverage is nominal (0.9495 / 0.8991 / 0.7957
+against 0.95 / 0.90 / 0.80), and it edges out maxprob. This is the question CAL
+should have asked.
+
+**The oracle gap is irreducible from image features.** Seven hand-picked
+confidence statistics and a 64-unit MLP over the full 2530-dim prototype
+activation vector both fail to beat plain maxprob -- the MLP is 1.5 points
+worse. The image model's errors are confidently wrong and nothing in its
+internal state separates them, which reproduces the same finding from the
+ProtoTree deferral work.
+
+Caveat, the same one that applies to per-sample deferral for ALP: this is a
+two-model cascade, not one multimodal model whose per-node modality you can
+read off. If interpretability of the modality choice is the point, CAL and ALP
+are the architectures; if the accuracy/cost frontier is the point, this
+dominates both by a wide margin.
+
 ### Why the CAL frontier is not smooth: delta, not the loss coefficients
 
 A 49-trial Bayes sweep produced two clusters, not a curve -- 135 of 196
