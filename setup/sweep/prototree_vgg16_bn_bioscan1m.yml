@@ -68,3 +68,14 @@ parameters:
     value: 0
   run.model.num_addon_layers:
     value: 1
+  # Per-epoch model checkpoints, no optimizer state. The peak epoch is the
+  # artifact here -- these trees are what the deferral study consumes -- but a
+  # ProtoTree optimizer triple is ~3x the model, and at 75 epochs across four
+  # sweeps that is the difference between ~150 GB and ~600 GB on xtmp. A sweep
+  # trial is never resumed, so the optimizer files buy nothing.
+  log.checkpoint.every:
+    value: 1
+  log.checkpoint.model:
+    value: true
+  log.checkpoint.optimizer:
+    value: false
