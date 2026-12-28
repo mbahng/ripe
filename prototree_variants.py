@@ -20,6 +20,7 @@ Two things differ from the ProtoPNet version and both matter:
 Usage: python prototree_variants.py
 """
 import json
+import math
 import sys
 
 import torch
@@ -152,6 +153,33 @@ def main():
       si.max(1).values * di.max(1).values, "G  soft maxprob x leaf maxprob", fused_p)
   P("\n--- deferring to the GENETIC tree ---")
   res["maxprob|genetic"] = curve(di.max(1).values, "A  maxprob", pg)
+  # Conformal set-size deferral: the best rule in the ProtoPNet study (0.9392 at
+  # 84.1% success, and it carries a coverage guarantee), never tested here.
+  # Split-conformal LAC on the IMAGE tree alone, calibrated on val, evaluated on
+  # test; defer whenever the prediction set is not a singleton. The soft output
+  # is the only per-sample distribution a ProtoTree has -- leaf maxprob takes 8
+  # distinct values across the split, so a set built from it is degenerate.
+  P("\n--- conformal set-size deferral (LAC on the image tree's soft output) ---")
+  svn = vsi / vsi.sum(1, keepdim=True).clamp_min(1e-12)
+  stn = si / si.sum(1, keepdim=True).clamp_min(1e-12)
+  nval = len(vys)
+  cal = 1.0 - svn[torch.arange(nval, device=svn.device), vys]
+  rows = []
+  for alpha in (0.01, 0.05, 0.1, 0.2, 0.3, 0.5):
+    level = min(1.0, math.ceil((nval + 1) * (1 - alpha)) / nval)
+    qhat = torch.quantile(cal, level, interpolation="higher")
+    inset = stn >= (1.0 - qhat)
+    size = inset.sum(1)
+    keep = size == 1                      # a singleton set: image is sufficient
+    pred = torch.where(keep, pi, fused_p)
+    cov = float(inset[torch.arange(len(ys), device=ys.device), ys].float().mean())
+    acc = balanced_accuracy(pred, ys, K)
+    succ = float(keep.float().mean())
+    rows.append((alpha, succ, acc, cov, float(size.float().mean())))
+    P(f"  alpha {alpha:<5} success {succ*100:5.1f}%  accuracy {acc:.4f}  "
+      f"coverage {cov:.4f} (nominal {1-alpha:.2f})  mean |set| {size.float().mean():.1f}")
+  res["conformal_setsize|fused"] = [[r[1], r[2]] for r in rows]
+
   cor = (pi == ys).float()
   P("\n--- upper bound ---")
   res["oracle|fused"] = curve(cor + torch.rand_like(cor) * 1e-6, "H  oracle", fused_p)

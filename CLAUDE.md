@@ -664,6 +664,19 @@ The curve **peaks at 0.9256 at 50% success, above both unimodal models** (image 
 
 Path certainty (the product of the winning branch probability along the path) is a genuine per-sample signal but a much weaker one: 0.8698 at 50% success.
 
+**Conformal set-size deferral does not transfer from ProtoPNet, and the reason is the soft output.** It was the best rule there -- 0.9392 at 84.1% success, with a coverage guarantee -- so it was worth testing here. Split-conformal LAC on the image tree's soft output, calibrated on val, deferring whenever the prediction set is not a singleton:
+
+| α | 0.01 | 0.05 | 0.1 | 0.2 | 0.3 | 0.5 |
+|---|---|---|---|---|---|---|
+| success | 0.0% | 0.3% | **46.2%** | 91.9% | 76.6% | 52.0% |
+| accuracy | 0.9035 | 0.9049 | **0.9219** | 0.8362 | 0.8976 | 0.9250 |
+| coverage | 0.9901 | 0.9494 | 0.9023 | 0.7971 | 0.7027 | 0.5018 |
+| mean \|set\| | 335.1 | 28.1 | 3.1 | 1.0 | 0.8 | 0.5 |
+
+**Coverage is nominal at every α**, so the conformal machinery is right; the rule is simply worse than soft maxprob, which gives 0.9256 at 50% success against 0.9219 at 46.2%. Two things make it unusable rather than merely worse. The mean set size collapses from 335 of 506 classes to 1.0 between α = 0.05 and 0.2, so there is no α with useful resolution -- the dial is not a dial. And past α = 0.2 the sets go **empty** (mean 0.8, then 0.5), which the rule counts as "not a singleton" and defers, so the apparently respectable 0.8976 at 76.6% is an artifact of empty sets rather than a confidence judgement.
+
+The cause is that a ProtoTree's soft output is a path-probability-weighted mixture over 1024 leaves, not a calibrated posterior; ProtoPNet's logits go through a softmax and behave. **Use soft maxprob for ProtoTree deferral and conformal set size for ProtoPNet** -- the rules do not swap.
+
 **No ensemble gain, unlike ProtoPNet.** Sweeping the leaf-distribution mixture on val picks σ = 0.0, i.e. pure genetic -- the image tree adds nothing to the genetic tree's answer, so "defer to fused" and "defer to genetic" are the same curve. For ProtoPNet the ensemble at σ=0.35 reached 0.9815, well above either branch. That difference, not the deferral rule, is why the ProtoPNet frontier is ~6 points higher everywhere.
 
 ### Why the CAL frontier is not smooth: δ, not the loss coefficients
