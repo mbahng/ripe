@@ -10,3 +10,12 @@ profile
 /.python-version
 /pyproject.toml
 /uv.lock
+
+# Reference PDFs -- large, and published elsewhere. Summarised in docs/references.md.
+2406.14675v1.pdf
+Multimodal_ProtoTree.pdf
+supp_this_looks_like_that.pdf
+*.pdf
+
+# One-off probe whose negative result is recorded in CLAUDE.md and docs/references.md
+gate_experiment.py

@@ -17,6 +17,8 @@ Six project skills in `.claude/skills/` carry the sweep workflow; prefer them ov
 
 The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`.
 
+The reference PDFs this file cites by name (`Multimodal_ProtoTree.pdf`, ProtoPNeXt, the ProtoPNet supplement) are gitignored because they are 116 MB together; **`docs/references.md` records what is in each and what we took from it**, including the ProtoPNeXt findings we already implement and the one we do not.
+
 ## The environment
 
 | | |
