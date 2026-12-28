@@ -4,7 +4,7 @@ Operational notes for running hyperparameter sweeps on the Duke cluster. The mec
 
 ## Skills
 
-Four project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
+Five project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
 
 | skill | for |
 |---|---|
@@ -12,6 +12,7 @@ Four project skills in `.claude/skills/` carry the sweep workflow; prefer them o
 | `launch-sweep` | launching a batch: manifest, allocations, agents, verification |
 | `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
 | `add-backbone` | adding a trunk architecture, and staging/auditing `saved/backbones/` |
+| `clean-runs` | pruning sweep output to reclaim disk, dry-run first |
 
 The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`.
 
