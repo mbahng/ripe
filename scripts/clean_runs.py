@@ -105,6 +105,13 @@ def protected_epochs(root: Path) -> set[tuple[str, str, str]]:
       continue
     if s.get("sweep") and s.get("trial") and s.get("epoch") is not None:
       out.add((str(s["sweep"]), str(s["trial"]), str(s["epoch"]).zfill(4)))
+    # Also parse the `source` path. The schemas vary -- the staged image
+    # ProtoPNet records the sweep *name* in `sweep` and carries no `trial` at
+    # all -- so the triple above misses it and the only reliable locator is the
+    # path itself.
+    m = re.search(r'sweep-([A-Za-z0-9]+)/([A-Za-z0-9]+)/(\d+)', str(s.get("source", "")))
+    if m:
+      out.add((m.group(1), m.group(2), m.group(3).zfill(4)))
   return out
 
 
@@ -133,7 +140,8 @@ def classify(trial: Path, split: str, metric: str, num_classes: int | None):
 
 
 def plan_sweep(sweep: Path, keep_top: int, every: int,
-               protect: set[tuple[str, str, str]]) -> dict:
+               protect: set[tuple[str, str, str]],
+               keep_whole: set[str] = frozenset()) -> dict:
   sid = sweep.name.removeprefix("sweep-")
   split, metric = sweep_metric(sweep)
   base = sweep / "base.yml"
@@ -159,6 +167,12 @@ def plan_sweep(sweep: Path, keep_top: int, every: int,
 
   trials.sort(key=lambda r: -r["best"])
   keep, drop = trials[:keep_top], trials[keep_top:]
+  # Promote any explicitly protected trial out of the drop list.
+  promoted = [r for r in drop if r["path"].rstrip("/") in keep_whole]
+  if promoted:
+    keep += promoted
+    drop = [r for r in drop if r not in promoted]
+  dead = [d for d in dead if d["path"].rstrip("/") not in keep_whole]
   for r in drop:
     r["reason"] = f"not in the top {keep_top} ({r['best']:.4f})"
     r["bytes"] = du(Path(r["path"]))
@@ -166,6 +180,10 @@ def plan_sweep(sweep: Path, keep_top: int, every: int,
 
   thin = []
   for r in keep:
+    if r["path"].rstrip("/") in keep_whole:
+      r["kept_epochs"] = r["total_epochs"] = len(epochs_of(Path(r["path"])))
+      r["protected"] = True
+      continue                      # keep every epoch of a protected trial
     trial = Path(r["path"])
     eps = epochs_of(trial)
     names = [e.name for e in eps]
@@ -205,6 +223,12 @@ def main() -> int:
                   help="only this sweep id; repeatable (default: all)")
   ap.add_argument("--protect", action="append", default=[],
                   help="substring of a path never to touch; repeatable")
+  ap.add_argument("--protect-from", type=Path,
+                  help="file of trial paths to keep whole, one per line. Use it "
+                       "for the trials CLAUDE.md's model registry cites: they "
+                       "were picked by test accuracy, while this ranks by the "
+                       "sweep's own val metric, so four of them fall outside "
+                       "the top 3 and would otherwise go.")
   ap.add_argument("--json", type=Path, help="write the plan here")
   ap.add_argument("--execute", action="store_true",
                   help="actually delete. Refuses while any job is queued.")
@@ -229,13 +253,21 @@ def main() -> int:
       return 1
 
   protect = protected_epochs(args.root)
+  keep_whole = set()
+  if args.protect_from:
+    if not args.protect_from.is_file():
+      print(f"not a file: {args.protect_from}", file=sys.stderr)
+      return 2
+    keep_whole = {l.strip().rstrip("/") for l in args.protect_from.read_text().splitlines()
+                  if l.strip() and not l.startswith("#")}
+    print(f"protecting {len(keep_whole)} trial(s) listed in {args.protect_from}")
   sweeps = sorted(d for d in args.root.glob("sweep-*") if d.is_dir())
   if args.sweep:
     sweeps = [s for s in sweeps if s.name.removeprefix("sweep-") in args.sweep]
 
   plans, freed, kept = [], 0, 0
   for s in sweeps:
-    p = plan_sweep(s, args.keep_top, args.every, protect)
+    p = plan_sweep(s, args.keep_top, args.every, protect, keep_whole)
     if args.protect and any(x in str(s) for x in args.protect):
       p["delete"], p["thin"] = [], []
       p["protected"] = True
