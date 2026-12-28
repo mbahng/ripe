@@ -138,5 +138,61 @@
    "remote"
   ],
   "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Add efficientnet_b0 as a backbone for the ProtoPNet sweeps.",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Can we try a timm model as the trunk instead?",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Stage the winning convnext_tiny checkpoint as a backbone.",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Are all the backbones in saved/backbones loading consistently?",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "What does a new architecture need before I can sweep it?",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "I want to support densenet169 in ProtoTree too.",
+  "expect": [
+   "add-backbone"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Kick off the prototree densenet161 sweep.",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Which trial won the densenet161 sweep?",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
  }
 ]
