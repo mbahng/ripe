@@ -9,6 +9,14 @@ from .convnext import ConvNeXt
 from .geneticcnn import GeneticCNN2D
 from ..receptive_field import compute_proto_layer_rf_info_v2
 
+# Classifier-head prefixes to drop when loading a trunk. The trunk is built with
+# num_classes=0 / class_count=0, so no head exists to receive them and strict=True
+# would reject them. GeneticCNN2D calls its head `fc1`, not `fc`, so stripping
+# only "fc." left a raw geneticcnn classifier checkpoint failing the key-set
+# check -- which is why that one trunk had to be head-stripped by hand at staging
+# while every other architecture loaded directly.
+HEAD_PREFIXES = ("fc.", "fc1.")
+
 class ProtoPNet(nn.Module): 
 
   def __init__(self, img_size, backbone: str, prototype_shape: tuple, num_classes: int,
@@ -68,7 +76,8 @@ class ProtoPNet(nn.Module):
       # still has to see the exact key set, and the trunk is checked separately --
       # a partial load would otherwise succeed in silence and train from scratch.
       weights = torch.load(backbone_checkpoint, map_location="cpu", weights_only=True)
-      weights = {f"backbone.{k}": v for k, v in weights.items() if not k.startswith("fc.")}
+      weights = {f"backbone.{k}": v for k, v in weights.items()
+                 if not k.startswith(HEAD_PREFIXES)}
       expected = {k for k in self.state_dict() if k.startswith("backbone.")}
       if set(weights) != expected:
         missing, extra = sorted(expected - set(weights)), sorted(set(weights) - expected)

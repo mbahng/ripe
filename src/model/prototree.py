@@ -6,6 +6,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
+from .protopnet import HEAD_PREFIXES
 from .resnet import ResNet, BasicBlock, Bottleneck
 from .vgg import VGG
 from .densenet import DenseNet, densenet_cfgs
@@ -322,7 +323,8 @@ class ProtoTree(nn.Module):
       # receive it. strict=True then still has to see the exact key set -- a partial
       # load would otherwise succeed in silence and train from scratch.
       weights = torch.load(backbone_checkpoint, map_location="cpu", weights_only=True)
-      weights = {f"backbone.{k}": v for k, v in weights.items() if not k.startswith("fc.")}
+      weights = {f"backbone.{k}": v for k, v in weights.items()
+                 if not k.startswith(HEAD_PREFIXES)}
       expected = {k for k in self.state_dict() if k.startswith("backbone.")}
       if set(weights) != expected:
         missing, extra = sorted(expected - set(weights)), sorted(set(weights) - expected)
