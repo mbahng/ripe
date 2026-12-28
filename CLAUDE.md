@@ -4,7 +4,7 @@ Operational notes for running hyperparameter sweeps on the Duke cluster. The mec
 
 ## Skills
 
-Five project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
+Six project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
 
 | skill | for |
 |---|---|
@@ -13,6 +13,7 @@ Five project skills in `.claude/skills/` carry the sweep workflow; prefer them o
 | `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
 | `add-backbone` | adding a trunk architecture, and staging/auditing `saved/backbones/` |
 | `clean-runs` | pruning sweep output to reclaim disk, dry-run first |
+| `dry-run` | smoke-testing a config on mbarch before it costs an allocation |
 
 The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`.
 
@@ -30,6 +31,20 @@ The cluster-side scripts they drive are in `scripts/` (they have to arrive throu
 `~/xt` is `xtmp`, a shared 400 TB filesystem mounted on every node. That matters for two reasons: all agents write into the same `saved/sweep-<id>/`, and the datasets live there too, so ten concurrent jobs contend on it.
 
 Datasets: `bioscan1m` (506 species) and `caninv` (494 classes). Both are fixed-split with train/val/test; the trainer runs one test evaluation at the end of training.
+
+### The local machine
+
+`mbarch` is the Arch desktop, and the repo lives there too, so a smoke test needs no ssh. The full datasets are under `data/` -- `bioscan_1m` 8.7 GB, `canadian_invertebrates` 34 GB -- so a local run exercises the real data through the real code path.
+
+| | |
+|---|---|
+| GPU | RTX 5070 Ti, 16303 MiB (~15.5 GB usable) |
+| torch | 2.14.1+cu130, in the repo's own `.venv` (not `uv run`) |
+| host | 16 cores, 30 GB RAM |
+
+**It is faster than an A5000 but has two thirds of its memory**, so a config sized for the cluster can OOM here by design. Measured peaks with `scripts/dry_run.py`: ProtoTree resnet34 is 2.12 / 3.30 / 6.75 GB at batch 32 / 64 / 128, fitting `0.39 GB + 50.3 MiB/sample`; ProtoTree densenet161 is 8.9 GB at batch 32 and **OOMs at 14.88 GB at the cluster's own batch 64**. Halve the batch locally and judge a dry run by whether it trains, not by whether it fits. A dry run costs 20-40 s.
+
+Note `saved/backbones/` differs between the two machines: a spec whose trunk is not staged here dies in 7 s with `FileNotFoundError` on `model.pt`.
 
 ## The launch recipe
 
