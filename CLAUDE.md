@@ -448,6 +448,20 @@ A **fresh** genetic branch wins at both operating points: pretrained scores 0.78
 
 **Trained ALPs land ~4.4 points under their ceiling, at both operating points** (0.7951 vs 0.8371; 0.8077 vs 0.8515). That gap is stable across configurations that differ wildly in success rate and genetic-node fraction, so treat it as the planning constant: a configuration needs a ceiling near **0.89** to deliver 0.85, and the highest ceiling that exists anywhere in this design is 0.8515.
 
+### In flight: does the image ProtoTree have the genetic tree's capacity bottleneck?
+
+Launched 2026-12-28, three sweeps, 72 h allocations: `prototree_{resnet34,resnet50,densenet161}_bioscan1m_wide`, sweep ids `2ng2ejoi` / `mm6gxsfa` / `89nbgmpw`, manifest `setup/batch/wide_prototree.tsv`.
+
+**The hypothesis.** Every attempt to improve the image ProtoTree so far re-tuned one architecture. That architecture has `proto_channels: 0` -- 1023 prototypes living in the trunk's own width, 512 for resnet34 -- pinned in the base config *and* in the sweep spec, so the search could never leave it. On the genetic side that exact knob was the whole story: `proto_channels` at the trunk width scored **0.3151**, and at 1024 it scored **0.8958**. Its orthogonality had to rise to 300 to match, because 1023 prototypes in 1024 dims collapse without it, while the image spec searches 0.05-1.5. So the configuration that fixed the genetic tree has never been reachable from the image spec at all, which is consistent with eight backbones agreeing at ~0.77: the trunk is not the lever and neither is the learning rate.
+
+Searching `proto_channels {512, 1024, 2048}`, `orthogonality` log-uniform `0.05 .. 1000` (spanning both trees' values) and `num_addon_layers {1, 2}`, everything else as the narrow sweeps.
+
+**Controls, from the narrow sweeps** (peak val hard): resnet34 0.7709, densenet161 0.7677, resnet50 0.7505.
+
+**What would falsify it:** the wide trials landing at or below those, with the best orthogonality not clustering high. Widening is nearly free in memory -- dry-run peaks of 6.8 GB (r34 @128), 13.7 GB (r50 @128) and 8.8 GB (d161 @32) -- so a null result here costs only the allocation, and would say the 1023-prototype routing layer is not capacity-bound on image features the way it is on barcodes.
+
+**Why it matters:** the image tree needs ~0.81 for 0.85 at t=0.9 to be reachable, against a best-ever 0.7808. Nothing else in **Every way of improving the image ProtoTree** moved it more than 0.5 points.
+
 ### Every way of improving the image ProtoTree, measured
 
 The image tree's routing quality is the binding constraint on t=0.9, and it needs ~0.81. Six attempts, including from the genuine cluster classifier backbone:
