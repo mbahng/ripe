@@ -28,7 +28,11 @@ Session names must be greppable and short (`pt_bio50`, `pp_can152`, `rn_bio18`).
 
 ## Procedure
 
-- [ ] 1. **Validate every spec** with `check-sweep-spec` before anything is launched. A stale dot path or a mistyped metric is free to fix now and costs a 72 h allocation later.
+- [ ] 1. **Validate every spec in the manifest** before anything is launched. A stale dot path or a mistyped metric is free to fix now and costs a 72 h allocation later. Run it directly rather than handing off:
+      ```bash
+      uv run .claude/skills/check-sweep-spec/scripts/check_sweep_spec.py $(awk '!/^[[:space:]]*#/ && NF>=3 {print $2}' setup/batch/<name>.tsv)
+      ```
+      Exit 1 means errors: stop and fix them. Warnings need a judgement call — load `check-sweep-spec` for how to make it, and for the two checks the script cannot make (`--trialtime` from the slowest config, batch size against measured memory).
 - [ ] 2. **Clear stale tmux sessions.** `command ssh -T dcc-cs-01 'bash -lc "tmux ls"'`. Sessions outlive their allocations, and a dead session is indistinguishable from a pending one — `launch_sweeps.sh` skips any name that already exists, so a leftover session silently means no allocation. Kill the stale ones by name (`tmux kill-session -t <name>`), and if that empties the server, `tmux kill-server` and let the next launch recreate it.
 - [ ] 3. **Check the quota**, since a batch can easily add a terabyte: `quota -s | grep xtmp` against `du -sh ~/xt/ripe/saved`. A ProtoPNet trial with per-epoch optimizer checkpoints is ~19 GB versus ~0.3 GB without; a ProtoTree model is ~120 MB an epoch and its optimizer triple is 3× that. For a sweep, set `log.checkpoint.optimizer: false` in the spec — trials are never resumed, so the optimizer files buy nothing.
 - [ ] 4. **Commit, push, pull once.** Edit specs and configs in the local checkout, commit, push to `origin/prototype`, then do exactly **one** central pull. Never pull from inside a pane: five concurrent pulls into the same NFS checkout corrupted the repo.
