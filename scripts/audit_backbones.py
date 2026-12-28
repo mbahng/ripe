@@ -29,11 +29,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.model.protopnet import ProtoPNet  # noqa: E402
 from src.model.prototree import ProtoTree  # noqa: E402
 
-# CLAUDE.md, "Staging backbones": source.json records sweep, trial, epoch, score,
-# dataset and arch so a result stays traceable after the sweep dir is pruned.
-# Scores are recorded under a metric-specific key, so accept any of them.
-REQUIRED = ("sweep", "trial", "epoch", "dataset", "arch")
-SCORE_KEYS = ("val_balanced_accuracy", "val_hard_balanced_accuracy", "score")
+# CLAUDE.md, "Staging backbones": source.json keeps a checkpoint traceable after
+# its sweep dir is pruned. Two ways to identify the origin are equally good, and
+# demanding the first of a hand-run artifact is how this check first produced
+# false positives -- a model trained outside a sweep has no sweep or trial id.
+ORIGIN_SWEEP = ("sweep", "trial", "epoch")   # a sweep trial
+ORIGIN_PATH = ("source", "run")              # a path or named run, for hand-runs
+ALWAYS = ("dataset", "arch")
+# The score is recorded under a metric-specific key, since what counts as the
+# score differs by model (ProtoTree is always hard-routed balanced accuracy).
+SCORE_KEYS = ("val_balanced_accuracy", "val_hard_balanced_accuracy",
+              "test_hard_balanced_accuracy", "score")
 
 NUM_CLASSES = {"bioscan1m": 506, "caninv": 494}
 
@@ -93,13 +99,14 @@ def audit_one(d: Path) -> dict:
   out["arch"], out["dataset"] = arch, dataset
 
   if source:
-    missing = [k for k in REQUIRED if not source.get(k)]
-    if not any(k in source for k in SCORE_KEYS):
+    missing = [k for k in ALWAYS if not source.get(k)]
+    if not any(source.get(k) for k in SCORE_KEYS):
       missing.append("score")
+    if not (all(source.get(k) for k in ORIGIN_SWEEP)
+            or any(source.get(k) for k in ORIGIN_PATH)):
+      missing.append("origin (either sweep+trial+epoch, or source)")
     if missing:
-      out["warnings"].append(f"source.json is missing {', '.join(missing)}; "
-                             "CLAUDE.md asks for sweep, trial, epoch, score, "
-                             "dataset and arch")
+      out["warnings"].append(f"source.json is missing {', '.join(missing)}")
 
   if out["kind"] == "model":
     out["note"] = "full model -- loaded as `checkpoint`, not `backbone_checkpoint`"
