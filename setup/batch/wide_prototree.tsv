@@ -1,0 +1,9 @@
+# Does the image ProtoTree's prototype space have the same capacity bottleneck
+# the genetic one had? proto_channels at the trunk width scored 0.3151 on the
+# genetic tree and 1024 scored 0.8958; the image spec has always pinned it to 0.
+# The narrow sweeps are the control: r34 0.7709, r50 0.7505, d161 0.7677 peak val.
+#
+# session   spec                                                   trialtime
+ptw_r34     setup/sweep/prototree_resnet34_bioscan1m_wide.yml       12
+ptw_r50     setup/sweep/prototree_resnet50_bioscan1m_wide.yml       12
+ptw_d161    setup/sweep/prototree_densenet161_bioscan1m_wide.yml    18
