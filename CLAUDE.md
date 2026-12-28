@@ -1,16 +1,10 @@
 # CLAUDE.md
 
-Operational notes for running hyperparameter sweeps on the Duke cluster. The
-mechanics of `sweep.py` itself (spec format, `--count` / `--walltime` /
-`--trialtime`, where output lands) are in `README.md` under **Hyperparameter
-Sweeps** — this file is the part that isn't in the code: how to drive the
-cluster, what each model family needs, and the mistakes that have actually cost
-runs.
+Operational notes for running hyperparameter sweeps on the Duke cluster. The mechanics of `sweep.py` itself (spec format, `--count` / `--walltime` / `--trialtime`, where output lands) are in `README.md` under **Hyperparameter Sweeps** — this file is the part that isn't in the code: how to drive the cluster, what each model family needs, and the mistakes that have actually cost runs.
 
 ## Skills
 
-Three project skills in `.claude/skills/` carry the sweep workflow; prefer them over
-re-deriving these notes, and keep them in step when a procedure here changes.
+Four project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
 
 | skill | for |
 |---|---|
@@ -19,8 +13,7 @@ re-deriving these notes, and keep them in step when a procedure here changes.
 | `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
 | `add-backbone` | adding a trunk architecture, and staging/auditing `saved/backbones/` |
 
-The cluster-side scripts they drive are in `scripts/` (they have to arrive through
-the one central pull); batch manifests are in `setup/batch/`.
+The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`.
 
 ## The environment
 
@@ -33,27 +26,21 @@ the one central pull); batch manifests are in `setup/batch/`.
 | partition | `compsci-gpu`, `--gres=gpu:a5000` |
 | wandb | entity `bahngmc-duke-university`, project `multimodal_protopnets` |
 
-`~/xt` is `xtmp`, a shared 400 TB filesystem mounted on every node. That matters
-for two reasons: all agents write into the same `saved/sweep-<id>/`, and the
-datasets live there too, so ten concurrent jobs contend on it.
+`~/xt` is `xtmp`, a shared 400 TB filesystem mounted on every node. That matters for two reasons: all agents write into the same `saved/sweep-<id>/`, and the datasets live there too, so ten concurrent jobs contend on it.
 
-Datasets: `bioscan1m` (506 species) and `caninv` (494 classes). Both are
-fixed-split with train/val/test; the trainer runs one test evaluation at the end
-of training.
+Datasets: `bioscan1m` (506 species) and `caninv` (494 classes). Both are fixed-split with train/val/test; the trainer runs one test evaluation at the end of training.
 
 ## The launch recipe
 
 ### 1. Edit, commit and push locally, pull once centrally
 
-Work on the specs and configs in the local checkout, commit, push to
-`origin/prototype`, then do **one** pull on the cluster:
+Work on the specs and configs in the local checkout, commit, push to `origin/prototype`, then do **one** pull on the cluster:
 
 ```
 ssh dcc-cs-01 'cd ~/xt/ripe && git fetch && git reset --hard origin/prototype'
 ```
 
-Never pull from inside the tmux panes. Five concurrent pulls into the same NFS
-checkout corrupted the repo once already.
+Never pull from inside the tmux panes. Five concurrent pulls into the same NFS checkout corrupted the repo once already.
 
 ### 2. One tmux session per sweep
 
@@ -65,34 +52,22 @@ tmux send-keys -t pt_bio50 'srun --nodes=1 --ntasks-per-node=1 --cpus-per-task=1
   --mem=64G --partition=compsci-gpu --gres=gpu:a5000 --time=73:00:00 --pty zsh -i' C-m
 ```
 
-- **`--mem=64G` is mandatory.** The partition default is 4.5 GB and omitting it
-  is what OOM-killed a whole batch of trials. The `sr` wrapper has no `--mem`
-  flag, which is why this uses `srun` directly.
+- **`--mem=64G` is mandatory.** The partition default is 4.5 GB and omitting it is what OOM-killed a whole batch of trials. The `sr` wrapper has no `--mem` flag, which is why this uses `srun` directly.
 - **`--cpus-per-task=16`** — the dataloaders use 8+ workers.
-- **Allocate one hour more than the agent's `--walltime`** (73 h for a 72 h
-  sweep) so the agent exits cleanly rather than being reclaimed mid-trial.
+- **Allocate one hour more than the agent's `--walltime`** (73 h for a 72 h sweep) so the agent exits cleanly rather than being reclaimed mid-trial.
 
 ### 3. Wait for the allocation, *then* start the agent
 
-The allocation can pend for minutes to hours. Do not type ahead of `srun` — keys
-sent before the shell exists are swallowed. Poll for the prompt, and **clear the
-pane and its scrollback before deciding** whether the node is up:
+The allocation can pend for minutes to hours. Do not type ahead of `srun` — keys sent before the shell exists are swallowed. Poll for the prompt, and **clear the pane and its scrollback before deciding** whether the node is up:
 
 ```
 tmux send-keys -t pt_bio50 'clear && tmux clear-history' C-m   # before polling
 tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | tail -5
 ```
 
-Stale `srun: job ... has been allocated resources` lines left in the scrollback
-have fired launchers against sessions that were still pending. The `tr '\r'
-'\n'` is also required generally — tqdm's carriage returns otherwise collapse
-the entire pane into one unsearchable line.
+Stale `srun: job ... has been allocated resources` lines left in the scrollback have fired launchers against sessions that were still pending. The `tr '\r' '\n'` is also required generally — tqdm's carriage returns otherwise collapse the entire pane into one unsearchable line.
 
-**Do not detect readiness by sniffing for a shell prompt.** The prompt here is
-an oh-my-zsh theme whose last line is `> ripe git:(prototype)` -- no `$`, no
-`#` -- so the obvious test silently never fires and every agent sits unstarted
-while the nodes burn allocation. Take readiness from Slurm instead, which cannot
-drift with the shell theme:
+**Do not detect readiness by sniffing for a shell prompt.** The prompt here is an oh-my-zsh theme whose last line is `> ripe git:(prototype)` -- no `$`, no `#` -- so the obvious test silently never fires and every agent sits unstarted while the nodes burn allocation. Take readiness from Slurm instead, which cannot drift with the shell theme:
 
 ```
 pane=$(tmux capture-pane -p -t "$s" | tr '\r' '\n')
@@ -103,9 +78,7 @@ last=$(echo "$pane" | grep -v '^[[:space:]]*$' | tail -1)
 [ "$state" = RUNNING ] && [[ "$last" != srun:* ]] && send_the_agent_command
 ```
 
-Also note `tmux capture-pane` only returns the *visible* region, so a sweep URL
-printed minutes ago is gone. Read sweep ids off disk
-(`grep '^name:' saved/sweep-*/sweep.yml`), not off the pane.
+Also note `tmux capture-pane` only returns the *visible* region, so a sweep URL printed minutes ago is gone. Read sweep ids off disk (`grep '^name:' saved/sweep-*/sweep.yml`), not off the pane.
 
 Once the allocation has landed:
 
@@ -115,11 +88,7 @@ tmux send-keys -t pt_bio50 'cd ~/xt/ripe && source .venv/bin/activate && \
   --walltime 72 --trialtime 10' C-m
 ```
 
-Each session creates its own sweep. To put several agents on *one* sweep, create
-it once with no budget flag and pass `--id <sweep id>` on every agent —
-otherwise you get N separate sweeps. (This has happened: a sweep-id scrape timed
-out, the launcher re-ran, and two `prototree_resnet50_caninv` sweeps appeared in
-the UI.)
+Each session creates its own sweep. To put several agents on *one* sweep, create it once with no budget flag and pass `--id <sweep id>` on every agent — otherwise you get N separate sweeps. (This has happened: a sweep-id scrape timed out, the launcher re-ran, and two `prototree_resnet50_caninv` sweeps appeared in the UI.)
 
 ### 4. Verify, don't assume
 
@@ -128,8 +97,7 @@ squeue -u mb625                              # all jobs RUNNING, 16 CPUs / 64 G
 tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | grep -E 'Created sweep|Loading Model|Trial config'
 ```
 
-After ~20 min the wandb API should show one `running` run per sweep and zero
-`crashed`/`failed`.
+After ~20 min the wandb API should show one `running` run per sweep and zero `crashed`/`failed`.
 
 ## Per-family specifics
 
@@ -137,103 +105,48 @@ After ~20 min the wandb API should show one `running` run per sweep and zero
 
 - Sweep metric: `val.balanced_accuracy`.
 - Searches `run.optimizer.all.{lr,momentum,weight_decay}` plus augmentation.
-- **`CrossEntropy` reduces by `sum`**, so the gradient scales with batch size and
-  the lr range is only valid at the config's batch size. Halve the bounds if you
-  double the batch.
-- `log.checkpoint.every: 1` — these runs are the source of the ProtoPNet and
-  ProtoTree backbones, so losing the peak epoch loses the backbone. Setting it to
-  20 on the caninv sweeps cost 0.26–0.39 accuracy points on three backbones.
+- **`CrossEntropy` reduces by `sum`**, so the gradient scales with batch size and the lr range is only valid at the config's batch size. Halve the bounds if you double the batch.
+- `log.checkpoint.every: 1` — these runs are the source of the ProtoPNet and ProtoTree backbones, so losing the peak epoch loses the backbone. Setting it to 20 on the caninv sweeps cost 0.26–0.39 accuracy points on three backbones.
 - ~1 h/trial; a 72 h sweep gets 60–80 trials.
 
 ### ProtoPNet (`setup/sweep/protopnet_resnet<N>_<dataset>.yml`)
 
 - Sweep metric: `val.balanced_accuracy`.
-- Initialised from a staged resnet backbone (see **Staging backbones** below) via
-  `run.model.backbone_checkpoint`.
-- Augmentation is **pinned, not swept** — to the winning values of the backbone's
-  own run, so fine-tuning sees the input distribution the trunk was trained on.
+- Initialised from a staged resnet backbone (see **Staging backbones** below) via `run.model.backbone_checkpoint`.
+- Augmentation is **pinned, not swept** — to the winning values of the backbone's own run, so fine-tuning sees the input distribution the trunk was trained on.
 - `log.abandon` at epoch 8 below 0.35.
 - ~2–3 h/trial depending on prototypes per class.
-- The resnet152 sweeps abandon heavily. The cause is `joint.backbone.lr`: every
-  survivor was ≤1.33e-5, every abandoned trial 1.84e-5–4.97e-5, and r152 also
-  starts slower than r50 (median epoch-8 0.55–0.59 vs 0.76–0.80). It is the
-  search range, not a bug.
+- The resnet152 sweeps abandon heavily. The cause is `joint.backbone.lr`: every survivor was ≤1.33e-5, every abandoned trial 1.84e-5–4.97e-5, and r152 also starts slower than r50 (median epoch-8 0.55–0.59 vs 0.76–0.80). It is the search range, not a bug.
 
 ### ProtoTree (`setup/sweep/prototree_resnet<N>_<dataset>.yml`)
 
-- Sweep metric: `postpush_val.hard_balanced_accuracy`; convergence and abandon
-  both key off `val.hard_balanced_accuracy`. **Always report hard-routed balanced
-  accuracy** for ProtoTree — soft numbers are not comparable and are not what the
-  model is for.
-- `k_for_topk` is the decisive knob. All thirteen early manual runs used `k=1`
-  and plateaued at 0.666; sweeping `{1, 3, 5}` is what broke past it.
-- Backbone quality dominates everything else: the same recipe scored 0.5542 on a
-  resnet18 trunk and 0.7062 on resnet50.
+- Sweep metric: `postpush_val.hard_balanced_accuracy`; convergence and abandon both key off `val.hard_balanced_accuracy`. **Always report hard-routed balanced accuracy** for ProtoTree — soft numbers are not comparable and are not what the model is for.
+- `k_for_topk` is the decisive knob. All thirteen early manual runs used `k=1` and plateaued at 0.666; sweeping `{1, 3, 5}` is what broke past it.
+- Backbone quality dominates everything else: the same recipe scored 0.5542 on a resnet18 trunk and 0.7062 on resnet50.
 - Pinned: `warm_epochs: 15`, `joint_epochs: 60`, `depth: 10`.
-- Per-dataset architecture — bioscan `proto_channels: 0` + 1 add-on layer, caninv
-  `proto_channels: 128` + 2. Do not carry a caninv tuning result over to bioscan
-  (orthogonality range, `proto_channels`, add-on layers and depth have each had
-  to be un-generalised once).
-- Batch 128 for r18/34/50, 64 for r101/152; `backbone_override.layers` is
-  `layer4.1` for r18/34 and `layer4.2` otherwise.
-- `push.every: 2` and `push.visualize_every: 10`. Pushing is evaluation-only —
-  training continues from the unpushed prototypes.
-- `log.abandon` at epoch 14 below 0.20 (raised from 0.08, which almost never
-  fired).
-- **ProtoTree is kernel-launch-bound, not compute-bound** — `tree_forward` makes
-  2047 Python module calls per batch. Raising the batch 32→128 gave 1.77× on
-  train; with `push.every: 2` bioscan went 13.4 → ~7.5 min/epoch. Budget
-  `--trialtime` from the *slowest* configuration, not the average: 9 h
-  guillotined bioscan r18 at epoch 42/75, and 12 h killed all six bioscan r152
-  trials around epoch 60/76 with no test numbers at all.
-- `F.nll_loss` reduces by **mean**, unlike the resnet CE. A larger batch does not
-  call for a smaller lr; it means fewer updates per epoch, so if anything widen
-  the range upward.
+- Per-dataset architecture — bioscan `proto_channels: 0` + 1 add-on layer, caninv `proto_channels: 128` + 2. Do not carry a caninv tuning result over to bioscan (orthogonality range, `proto_channels`, add-on layers and depth have each had to be un-generalised once).
+- Batch 128 for r18/34/50, 64 for r101/152; `backbone_override.layers` is `layer4.1` for r18/34 and `layer4.2` otherwise.
+- `push.every: 2` and `push.visualize_every: 10`. Pushing is evaluation-only — training continues from the unpushed prototypes.
+- `log.abandon` at epoch 14 below 0.20 (raised from 0.08, which almost never fired).
+- **ProtoTree is kernel-launch-bound, not compute-bound** — `tree_forward` makes 2047 Python module calls per batch. Raising the batch 32→128 gave 1.77× on train; with `push.every: 2` bioscan went 13.4 → ~7.5 min/epoch. Budget `--trialtime` from the *slowest* configuration, not the average: 9 h guillotined bioscan r18 at epoch 42/75, and 12 h killed all six bioscan r152 trials around epoch 60/76 with no test numbers at all.
+- `F.nll_loss` reduces by **mean**, unlike the resnet CE. A larger batch does not call for a smaller lr; it means fewer updates per epoch, so if anything widen the range upward.
 
 ### VGG / DenseNet / ConvNeXt (`setup/sweep/{vgg*,densenet*,convnext*}_<dataset>.yml`)
 
-Nine more classifier backbones alongside the five resnets, chosen to sit near
-resnet50's 23.5 M-parameter trunk: `vgg13_bn`/`vgg16_bn`/`vgg19_bn`,
-`densenet121`/`densenet161`/`densenet201`, `convnext_tiny`/`convnext_small`/
-`convnext_base`. Same sweep metric (`val.balanced_accuracy`), same batch 64,
-same augmentation search as the resnets, so the families compare directly.
+Nine more classifier backbones alongside the five resnets, chosen to sit near resnet50's 23.5 M-parameter trunk: `vgg13_bn`/`vgg16_bn`/`vgg19_bn`, `densenet121`/`densenet161`/`densenet201`, `convnext_tiny`/`convnext_small`/ `convnext_base`. Same sweep metric (`val.balanced_accuracy`), same batch 64, same augmentation search as the resnets, so the families compare directly.
 
-- **VGG uses the `_bn` variants.** The classifier sweep fine-tunes the whole
-  trunk at lr up to 3e-3 under sum-reduced CE; plain VGG is unstable there.
-- **ConvNeXt uses AdamW, not SGD.** Its spec drops `momentum` from the search
-  (AdamW never reads it) and uses decoupled-decay-scale `weight_decay`
-  (`0 .. 0.3`), not the SGD grid.
-- **The first ConvNeXt lr range, `1e-7 .. 2e-5`, was too low.** It was derived,
-  not measured -- a mean-reduced fine-tuning rate divided by batch 64 -- and the
-  first sweeps put the optimum hard against the ceiling: convnext_small_bioscan1m
-  peaked at lr 1.84e-5 and convnext_tiny_bioscan1m at 1.80e-5, both against a
-  2.0e-5 bound, with accuracy rising monotonically all the way up. Derive a bound
-  if you must, but treat the first sweep as the measurement and widen it once the
-  best trials cluster at an edge.
-- **Batch stays 64 for all nine** so one lr range stays meaningful. Measured
-  peak training memory: VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4,
-  densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3
-  -- all inside an A5000's 24 GB.
-- `diagnose.every` is 50, not the bioscan resnet configs' 1. Diagnostics do not
-  affect training or the sweep metric, and dumping weights/gradients/samples
-  every epoch across 18 sweeps is pure overhead.
-- **ViT is deliberately absent.** Self-attention has no honest `conv_info()` --
-  after layer 1 every token sees the whole image -- so ProtoPNet's receptive
-  field for visualization would be a fiction; its 14x14 token grid also
-  quadruples the downstream prototype cost; and torchvision has no ViT-S, so a
-  size-matched variant needs `timm`.
+- **VGG uses the `_bn` variants.** The classifier sweep fine-tunes the whole trunk at lr up to 3e-3 under sum-reduced CE; plain VGG is unstable there.
+- **ConvNeXt uses AdamW, not SGD.** Its spec drops `momentum` from the search (AdamW never reads it) and uses decoupled-decay-scale `weight_decay` (`0 .. 0.3`), not the SGD grid.
+- **The first ConvNeXt lr range, `1e-7 .. 2e-5`, was too low.** It was derived, not measured -- a mean-reduced fine-tuning rate divided by batch 64 -- and the first sweeps put the optimum hard against the ceiling: convnext_small_bioscan1m peaked at lr 1.84e-5 and convnext_tiny_bioscan1m at 1.80e-5, both against a 2.0e-5 bound, with accuracy rising monotonically all the way up. Derive a bound if you must, but treat the first sweep as the measurement and widen it once the best trials cluster at an edge.
+- **Batch stays 64 for all nine** so one lr range stays meaningful. Measured peak training memory: VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4, densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3 -- all inside an A5000's 24 GB.
+- `diagnose.every` is 50, not the bioscan resnet configs' 1. Diagnostics do not affect training or the sweep metric, and dumping weights/gradients/samples every epoch across 18 sweeps is pure overhead.
+- **ViT is deliberately absent.** Self-attention has no honest `conv_info()` -- after layer 1 every token sees the whole image -- so ProtoPNet's receptive field for visualization would be a fiction; its 14×14 token grid also quadruples the downstream prototype cost; and torchvision has no ViT-S, so a size-matched variant needs `timm`.
 
-Do not port ConvNeXt from `protopnext-image-genetic`. Its `create_convnext()`
-builds `convnext_base` whatever variant it is asked for, then loads through the
-private `_load_from_state_dict(ckpt, "", {}, True, [], [], [])` with empty
-missing/unexpected/error lists, so every key mismatch is discarded silently:
-asking it for `convnext_small` returns a base model with partly random weights
-and no complaint. `src/model/convnext.py` builds on torchvision instead.
+Do not port ConvNeXt from `protopnext-image-genetic`. Its `create_convnext()` builds `convnext_base` whatever variant it is asked for, then loads through the private `_load_from_state_dict(ckpt, "", {}, True, [], [], [])` with empty missing/unexpected/error lists, so every key mismatch is discarded silently: asking it for `convnext_small` returns a base model with partly random weights and no complaint. `src/model/convnext.py` builds on torchvision instead.
 
 ## Staging backbones
 
-ProtoPNet and ProtoTree both start from a swept resnet. Copy (don't symlink —
-sweep dirs get pruned) the winning checkpoint to a stable path with provenance:
+ProtoPNet and ProtoTree both start from a swept resnet. Copy (don't symlink — sweep dirs get pruned) the winning checkpoint to a stable path with provenance:
 
 ```
 saved/backbones/<dataset>_<arch>/model.pt
@@ -241,23 +154,13 @@ saved/backbones/<dataset>_<arch>/cfg.yml
 saved/backbones/<dataset>_<arch>/source.json   # sweep, trial, epoch, score, dataset, arch
 ```
 
-**Use `scripts/stage_backbone.py`; it is the only thing that should write
-`source.json`.** Writing it by hand let three schemas into `saved/backbones/` —
-the resnets carried the full set, the `*_506` dirs said `run` instead of `trial`
-and omitted `dataset`/`arch`, and the densenet161/vgg16_bn dirs recorded only a
-source path. All are normalised now, and `scripts/audit_backbones.py` loads every
-staged trunk through both models to keep it that way.
+**Provenance has two valid shapes, and demanding the first of everything is a bug.** A sweep trial is identified by `sweep` + `trial` + `epoch`; a hand-trained model has none of those and is identified by a `source` path. `audit_backbones.py` first required the sweep form of every artifact and so warned about three models for lacking ids they can never have.
 
-Fourteen trunks are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`,
-`bioscan1m_{densenet161,vgg16_bn,geneticcnn}`, plus five unreferenced legacy
-`resnet*_506` copies. `resnet50_caninv_494_v3` has no provenance at all and
-nothing points at it.
+**Use `scripts/stage_backbone.py`; it is the only thing that should write `source.json`.** Writing it by hand let three schemas into `saved/backbones/` — the resnets carried the full set, the `*_506` dirs said `run` instead of `trial` and omitted `dataset`/`arch`, and the densenet161/vgg16_bn dirs recorded only a source path. All are normalised now, and `scripts/audit_backbones.py` loads every staged trunk through both models to keep it that way.
 
-**Every trunk loads by one mechanism**: the flat classifier `state_dict` is
-re-prefixed onto `backbone.`, keys matching `HEAD_PREFIXES` are dropped, and the
-remaining key set must match exactly. `geneticcnn` was the exception until
-`fc1.` was added to those prefixes — its head is not called `fc`, so it had to be
-stripped by hand at staging.
+Fourteen trunks are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`, `bioscan1m_{densenet161,vgg16_bn,geneticcnn}`, plus five unreferenced legacy `resnet*_506` copies. `resnet50_caninv_494_v3` has no provenance at all and nothing points at it.
+
+**Every trunk loads by one mechanism**: the flat classifier `state_dict` is re-prefixed onto `backbone.`, keys matching `HEAD_PREFIXES` are dropped, and the remaining key set must match exactly. `geneticcnn` was the exception until `fc1.` was added to those prefixes — its head is not called `fc`, so it had to be stripped by hand at staging.
 
 ## Monitoring and teardown
 
@@ -268,431 +171,153 @@ tmux capture-pane -p -t <session> | tr '\r' '\n' | tail -40
 scontrol show job <id> | tr ' ' '\n' | grep -E 'TimeLimit|EndTime'   # what's left
 ```
 
-- **Stopping an agent**: `C-z` then `kill -9 %1` stops the *agent*, but
-  `sweep.py` runs each trial as a `subprocess.Popen([... "main.py" ...])`, so
-  SIGKILL on the parent **orphans the trial**, which keeps training and keeps
-  its GPU memory. Kill the whole process group, and verify:
+- **Stopping an agent**: `C-z` then `kill -9 %1` stops the *agent*, but `sweep.py` runs each trial as a `subprocess.Popen([... "main.py" ...])`, so SIGKILL on the parent **orphans the trial**, which keeps training and keeps its GPU memory. Kill the whole process group, and verify:
 
   ```
   C-z ; kill -9 -$(ps -o pgid= %1 | tr -d ' ')     # the group, not just the agent
   srun --jobid=<id> --overlap nvidia-smi --query-compute-apps=pid,used_memory --format=csv
   ```
 
-  This has cost real trials. Restarting the `convnext_small_caninv` agent on
-  2026-12-03 left a 12.2 GB orphan on the card; convnext_small needs 12.5 GB of
-  a 23 GB A5000, so every subsequent trial OOM-ed. It squatted for 5 h 48 m and
-  burned **131 of that sweep's 139 trials** before finishing its own 75 epochs
-  and exiting, after which trials succeeded again immediately.
-  Plain `Ctrl-C` only kills the current trial; the agent starts the next one.
-- **Do not confirm a kill from a short observation window.** The orphan above
-  looked dead because its trial directory sat at the same epoch count across a
-  95 s check -- but an epoch there takes ~180 s, so mid-epoch and dead are
-  indistinguishable over that span. Confirm against `nvidia-smi` on the node, or
-  watch for longer than one epoch.
-- **A live allocation cannot be extended.** `scontrol update JobId=<id>
-  TimeLimit=...` returns `Access/permission denied` for a normal user -- Slurm
-  only lets users *reduce* a limit, and the partition's `MaxTime=90-00:00:00` is
-  irrelevant to that. So the `--time` chosen at `srun` is final: if a sweep needs
-  restarting with more time than its allocation has left, submit a **new** job.
-  Acquire the new allocation *before* releasing the old one whenever you need at
-  least as many GPUs as you are giving back -- the a5000 pool is routinely at
-  90% utilisation (12 free of 124 on 2026-12-05).
-- **Closing a sweep** server-side: agents finishing does not do it. Use
-  `wandb sweep --stop <entity>/<project>/<id>`, or `--cancel` to kill active runs.
-- **Clear stale tmux sessions before a new batch.** Sessions outlive their
-  allocations and a dead one looks identical to a pending one.
-- Check disk before launching: a ProtoPNet trial with per-epoch optimizer
-  checkpoints is ~19 GB, versus ~0.3 GB without. Five sweeps of the former is
-  ~2.4 TB.
+  This has cost real trials. Restarting the `convnext_small_caninv` agent on 2026-12-03 left a 12.2 GB orphan on the card; convnext_small needs 12.5 GB of a 23 GB A5000, so every subsequent trial OOM-ed. It squatted for 5 h 48 m and burned **131 of that sweep's 139 trials** before finishing its own 75 epochs and exiting, after which trials succeeded again immediately. Plain `Ctrl-C` only kills the current trial; the agent starts the next one.
+- **Do not confirm a kill from a short observation window.** The orphan above looked dead because its trial directory sat at the same epoch count across a 95 s check -- but an epoch there takes ~180 s, so mid-epoch and dead are indistinguishable over that span. Confirm against `nvidia-smi` on the node, or watch for longer than one epoch.
+- **A live allocation cannot be extended.** `scontrol update JobId=<id> TimeLimit=...` returns `Access/permission denied` for a normal user -- Slurm only lets users *reduce* a limit, and the partition's `MaxTime=90-00:00:00` is irrelevant to that. So the `--time` chosen at `srun` is final: if a sweep needs restarting with more time than its allocation has left, submit a **new** job. Acquire the new allocation *before* releasing the old one whenever you need at least as many GPUs as you are giving back -- the a5000 pool is routinely at 90% utilisation (12 free of 124 on 2026-12-05).
+- **Closing a sweep** server-side: agents finishing does not do it. Use `wandb sweep --stop <entity>/<project>/<id>`, or `--cancel` to kill active runs.
+- **Clear stale tmux sessions before a new batch.** Sessions outlive their allocations and a dead one looks identical to a pending one. All eight sessions from the 2026-12-21 batch were still alive four days after their allocations expired. `scripts/launch_sweeps.sh` *skips* a session whose name already exists, so a leftover session silently means no allocation.
+- **`JOB GONE` beside a live session is the normal end state of a finished batch**, not a failure. Judge it by the allocation's age, never by whether the session exists.
+- **Persist Slurm job ids; do not re-scrape them.** The `srun: job N` line scrolls out of the visible pane region within minutes, so a status check that re-scrapes reports every job as `GONE` even while all of them are RUNNING -- which is exactly what the first version of `sweep_status.sh` did. Job ids go to `saved/_batch/<manifest>.state` the first time they are seen.
+- Check disk before launching: a ProtoPNet trial with per-epoch optimizer checkpoints is ~19 GB, versus ~0.3 GB without. Five sweeps of the former is ~2.4 TB.
 
 ## Bugs to check for, every time
 
-1. **Does every swept path actually exist in the base config?** `sweep.py` prints
-   a warning at sweep creation listing parameters that *create* a key rather than
-   override one (`report_new_keys`). Read it. `run.optimizer.lr` was written as a
-   sibling of the `all` block for 333 trials across five sweeps — wandb recorded
-   the sampled lr, the optimizer never saw it, and everything trained at the base
-   `1e-5`. Creating keys is legitimate (`log.abandon.*` does it), so the warning
-   is advisory; you have to judge each line.
-2. **Is `--trialtime` sized off the slowest config, not the mean?** Two separate
-   batches were guillotined mid-training this way.
-3. **Is the metric name right?** `Logger.save` flattens to `<split>.<name>`;
-   `metric.name` must match a flat key exactly. `log.abandon.metric` raises
-   `KeyError` listing the valid keys if it doesn't.
-4. **Coupled fields.** `run.dataset.shape` must agree with `model.in_size`;
-   `rank`/`min_samples` change the class count that `num_classes` and
-   `prototype_shape[0]` encode. Nothing validates this and the run dies partway.
-5. **Never `pkill -f <pattern>` over ssh** where the pattern can match your own
-   ssh command line — it has killed the controlling session repeatedly. Kill by
-   PID, or pick a pattern that cannot match itself.
-6. **Is one GPU running two trials?** An orphaned trial from a killed agent will
-   happily share a GPU with its replacement; the symptom is per-epoch time
-   roughly tripling (26 min/epoch on a job that should take 8), or -- when the
-   two together exceed the card -- a run of trials dying at epoch 1 with
-   `torch.OutOfMemoryError`. The message names the other process:
-   `Process <pid> has 12.21 GiB in use ... this process has 9.82 GiB in use`.
-   Two numbers summing to the card's capacity means a squatter, not a trial that
-   is genuinely too big. See **Monitoring and teardown** for how to avoid making
-   one.
-7. **Never size a trunk by scanning for its last `nn.Conv2d`.** Right for a
-   resnet, wrong for a densenet, whose final conv emits `growth_rate` (32)
-   channels while the block it sits in outputs the concatenation of every layer
-   before it (1024 for densenet121). Trunks expose `out_channels`; ask them.
-8. **Neither budget flag can stop a sweep hung inside `wandb.agent`.**
-   `--trialtime` is enforced by `run_trial` against the `main.py` subprocess, and
-   `--walltime` is only checked *between* `wandb.agent` calls, so a hang in the
-   call itself is unbounded by both. Symptom: the agent process is alive, its log
-   ends at `wandb.wandb_agent - INFO - Running runs: []`, and `pgrep -af main.py`
-   shows no child. Both local GeneticCNN sweeps did this and idled for 2 h 15 m
-   past their 2 h budget. Check progress by counting trial directories on disk,
-   not by trusting that the agent is still running.
-9. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two
-   sweeps and they simply stopped reporting. Cross-check `squeue` against the
-   wandb run list, not just the UI.
+1. **Does every swept path actually exist in the base config?** `sweep.py` prints a warning at sweep creation listing parameters that *create* a key rather than override one (`report_new_keys`). Read it. `run.optimizer.lr` was written as a sibling of the `all` block for 333 trials across five sweeps — wandb recorded the sampled lr, the optimizer never saw it, and everything trained at the base `1e-5`. Creating keys is legitimate (`log.abandon.*` does it), so the warning is advisory; you have to judge each line.
+2. **Is `--trialtime` sized off the slowest config, not the mean?** Two separate batches were guillotined mid-training this way. Size it from a measurement -- batches-per-epoch × the first epoch's `it/s` on the *slowest* configuration -- not from a sibling trunk's number. Over-budgeting costs too, in search rather than in trials. On 2026-12-21 the wide ProtoTree trunks ran 547 batches at batch 64 against resnet34's 274 at 128, and the 12 h given to `pt_v16` turned out to be right: six of its seven trials finished all 76 epochs at ~11.8 h each. The 18 h given to `pt_d161` on the same reasoning bought 6 trials where resnet34 got 16. A budget that is twice what a trial needs halves the sweep.
+3. **Is the metric name right?** `Logger.save` flattens to `<split>.<name>`; `metric.name` must match a flat key exactly. `log.abandon.metric` raises `KeyError` listing the valid keys if it doesn't.
+4. **Coupled fields.** `run.dataset.shape` must agree with `model.in_size`; `rank`/`min_samples` change the class count that `num_classes` and `prototype_shape[0]` encode. Nothing validates this and the run dies partway.
+5. **Never `pkill -f <pattern>` over ssh** where the pattern can match your own ssh command line — it has killed the controlling session repeatedly. Kill by PID, or pick a pattern that cannot match itself.
+6. **Is one GPU running two trials?** An orphaned trial from a killed agent will happily share a GPU with its replacement; the symptom is per-epoch time roughly tripling (26 min/epoch on a job that should take 8), or -- when the two together exceed the card -- a run of trials dying at epoch 1 with `torch.OutOfMemoryError`. The message names the other process: `Process <pid> has 12.21 GiB in use ... this process has 9.82 GiB in use`. Two numbers summing to the card's capacity means a squatter, not a trial that is genuinely too big. See **Monitoring and teardown** for how to avoid making one.
+7. **Never size a trunk by scanning for its last `nn.Conv2d`.** Right for a resnet, wrong for a densenet, whose final conv emits `growth_rate` (32) channels while the block it sits in outputs the concatenation of every layer before it (1024 for densenet121). Trunks expose `out_channels`; ask them.
+8. **Neither budget flag can stop a sweep hung inside `wandb.agent`.** `--trialtime` is enforced by `run_trial` against the `main.py` subprocess, and `--walltime` is only checked *between* `wandb.agent` calls, so a hang in the call itself is unbounded by both. Symptom: the agent process is alive, its log ends at `wandb.wandb_agent - INFO - Running runs: []`, and `pgrep -af main.py` shows no child. Both local GeneticCNN sweeps did this and idled for 2 h 15 m past their 2 h budget. Check progress by counting trial directories on disk, not by trusting that the agent is still running.
+9. **Node failures are silent in wandb.** An I/O failure on `fitz-02` killed two sweeps and they simply stopped reporting. Cross-check `squeue` against the wandb run list, not just the UI.
 
 ## Multimodal (ALP)
 
-`train_alp.py` fuses a trained image ProtoTree and a trained genetic ProtoTree
-into one tree whose every internal node routes on
-`sigma(m_n) * s_n^(G) + (1 - sigma(m_n)) * s_n^(I)`.
+`train_alp.py` fuses a trained image ProtoTree and a trained genetic ProtoTree into one tree whose every internal node routes on `σ(m_n)·s_n^(G) + (1 − σ(m_n))·s_n^(I)`.
 
-- **`sigma(m)` weights genetic here**, the opposite of
-  `../protopnext-image-genetic`, whose `get_modality_weights` returns
-  `img_weights = sigmoid(m)`. Same model under `m -> -m`, but every
-  initialisation sign flips: image is `-tau` here and `+10` there. Do not copy
-  signs across without flipping them.
-- **Measure leaf accuracy on val, not train.** The image tree scores 0.997 on
-  the split it was fitted on against 0.777 on val, so a train-based threshold
-  marks nearly every path image-sufficient (736/1023 image nodes vs 588/1023)
-  and leaves the genetic modality nothing to do. The reference uses `val_loader`.
-- The polarization loss must go through `logsigmoid`. The reference's
-  clamp-and-log form returns `nan` once the weights are clipped, because in
-  float32 `sigmoid(20)` rounds to exactly 1.0.
-- The dataset runs in **image** mode, not dna: its batches already carry the
-  paired barcode under `"gen"`, which is the pair ALP consumes.
-- Both trees must share depth and class count -- the modality weight is per
-  internal node, so the node sets have to correspond.
+- **`σ(m)` weights genetic here**, the opposite of `../protopnext-image-genetic`, whose `get_modality_weights` returns `img_weights = sigmoid(m)`. Same model under `m → −m`, but every initialisation sign flips: image is `−τ` here and `+10` there. Do not copy signs across without flipping them.
+- **Measure leaf accuracy on val, not train.** The image tree scores 0.997 on the split it was fitted on against 0.777 on val, so a train-based threshold marks nearly every path image-sufficient (736/1023 image nodes vs 588/1023) and leaves the genetic modality nothing to do. The reference uses `val_loader`.
+- The polarization loss must go through `logsigmoid`. The reference's clamp-and-log form returns `nan` once the weights are clipped, because in float32 `sigmoid(20)` rounds to exactly 1.0.
+- The dataset runs in **image** mode, not dna: its batches already carry the paired barcode under `"gen"`, which is the pair ALP consumes.
+- Both trees must share depth and class count -- the modality weight is per internal node, so the node sets have to correspond.
 
 ### Why the node-level threshold sweep is a step function
 
-Sweeping `t` over {0, 0.2, 0.4, 0.6, 0.8, 1.0} on bioscan1m gives test hard
-balanced accuracy 0.7777 / 0.7780 / 0.7793 / 0.7791 / 0.7794 / 0.9035 -- flat at
-the image tree's level for every *trained* threshold, then a 12.6-point jump at
-the all-genetic endpoint. Four things were ruled out and one confirmed:
+Sweeping `t` over {0, 0.2, 0.4, 0.6, 0.8, 1.0} on bioscan1m gives test hard balanced accuracy 0.7777 / 0.7780 / 0.7793 / 0.7791 / 0.7794 / 0.9035 -- flat at the image tree's level for every *trained* threshold, then a 12.6-point jump at the all-genetic endpoint. Four things were ruled out and one confirmed:
 
-- **Not a bimodal `acc_l`.** 410 of 519 reached leaves have per-leaf accuracy
-  strictly between 0 and 1, cleanly unimodal. The threshold sweeps smoothly.
-- **Not the depth regulariser.** It works exactly as designed -- genetic nodes
-  scale 0.6 / 1.9 / 4.4 / 8.7% with t, expected barcode queries stay at
-  0.001-0.039, image-only leaves rise to 1010/1024 -- and buys zero accuracy.
-- **The endpoints were never trained.** t=0 and t=1 were run at `epochs: 0` as
-  sanity checks, so they are initialisations; the interiors are 30-epoch runs
-  that collapsed. Comparing them directly overstates the step.
-- **Training overrides the initialisation.** t=0.8 *initialises* with more
-  genetic nodes than t=0.2 yet *ends* with fewer (8.7% vs 20.0%).
-- **`tau=10` saturates the modality weights.** `d sigma/dm` is 4.5e-5 at m=10
-  against 4.5e-2 at m=3 -- a thousandfold -- so the weights barely move off
-  whatever the threshold assigned, and `routing`/`modality_depth` gradients are
-  scaled by the same factor. Initialise nearer the decision boundary (tau 2-3)
-  if the weights are meant to be learned rather than assigned.
+- **Not a bimodal `acc_l`.** 410 of 519 reached leaves have per-leaf accuracy strictly between 0 and 1, cleanly unimodal. The threshold sweeps smoothly.
+- **Not the depth regulariser.** It works exactly as designed -- genetic nodes scale 0.6 / 1.9 / 4.4 / 8.7% with t, expected barcode queries stay at 0.001-0.039, image-only leaves rise to 1010/1024 -- and buys zero accuracy.
+- **The endpoints were never trained.** t=0 and t=1 were run at `epochs: 0` as sanity checks, so they are initialisations; the interiors are 30-epoch runs that collapsed. Comparing them directly overstates the step.
+- **Training overrides the initialisation.** t=0.8 *initialises* with more genetic nodes than t=0.2 yet *ends* with fewer (8.7% vs 20.0%).
+- **`tau=10` saturates the modality weights.** `dσ/dm` is 4.5e-5 at m=10 against 4.5e-2 at m=3 -- a thousandfold -- so the weights barely move off whatever the threshold assigned, and `routing`/`modality_depth` gradients are scaled by the same factor. Initialise nearer the decision boundary (τ 2-3) if the weights are meant to be learned rather than assigned.
 
 Two causes, one of which is fixable:
 
-**The modality weight is per node, so one choice serves every sample.** With the
-top levels image (emergent from the threshold init -- a node is image if it lies
-on *any* high-accuracy path, and the root lies on all of them), every sample is
-image-routed through the consequential splits and no mixture helps.
+**The modality weight is per node, so one choice serves every sample.** With the top levels image (emergent from the threshold init -- a node is image if it lies on *any* high-accuracy path, and the root lies on all of them), every sample is image-routed through the consequential splits and no mixture helps.
 
-**The modality weights drift off the threshold's assignment, and the assignment
-is where the accuracy lives.** ALP does not make either modality better; it
-*selects* which samples image can handle. The all-image paths are exactly the
-leaves whose val accuracy already cleared `t`, so routing those samples on image
-and everything else on genetic lifts accuracy without image improving at all.
-Anything that moves `m_n` away from the initial assignment destroys that
-selection. Ours moved for a reason that turned out to be a bug, found later and
-recorded under **The paper's loss** below: the polarization term had the wrong
-sign and ran at 0.1-1.0 with a modality lr of 1e-2, so it was actively pulling
-every weight to sigma = 0.5 rather than holding it at the poles. The reference
-leaves polarization at 0.0 (click default) and trains only 50 epochs, so at
-sigma(+-10) -- gradient 4.5e-5 -- its weights are nominally trainable but
-practically frozen. Freezing them outright reproduces that regime. **The
-step-function numbers above were all measured with the broken term and are due
-a re-run.**
+**The modality weights drift off the threshold's assignment, and the assignment is where the accuracy lives.** ALP does not make either modality better; it *selects* which samples image can handle. The all-image paths are exactly the leaves whose val accuracy already cleared `t`, so routing those samples on image and everything else on genetic lifts accuracy without image improving at all. Anything that moves `m_n` away from the initial assignment destroys that selection. Ours moved for a reason that turned out to be a bug, found later and recorded under **The paper's loss** below: the polarization term had the wrong sign and ran at 0.1-1.0 with a modality lr of 1e-2, so it was actively pulling every weight to σ = 0.5 rather than holding it at the poles. The reference leaves polarization at 0.0 (click default) and trains only 50 epochs, so at σ(±10) -- gradient 4.5e-5 -- its weights are nominally trainable but practically frozen. Freezing them outright reproduces that regime. **The step-function numbers above were all measured with the broken term and are due a re-run.**
 
-An earlier version of this note blamed "the frozen branch wins by default".
-That is wrong: groups A-C and D both collapse toward *image*, which is frozen in
-A-C and trainable in D, so frozenness is not the discriminator.
+An earlier version of this note blamed "the frozen branch wins by default". That is wrong: groups A-C and D both collapse toward *image*, which is frozen in A-C and trainable in D, so frozenness is not the discriminator.
 
-**Do not explain this by topology.** An earlier version of this note claimed the
-genetic prototypes could not reproduce "the image tree's splits" because the
-structure encoded image-derived decisions. That is false and was checked: two
-ProtoTrees of the same depth have *identical* structure -- same leaf set, same
-root-to-leaf paths, same `_out_map` -- because `_init_tree` is deterministic
-given depth. There is only one topology. The asymmetry is entirely about which
-branch is frozen and what the threshold measures.
+**Do not explain this by topology.** An earlier version of this note claimed the genetic prototypes could not reproduce "the image tree's splits" because the structure encoded image-derived decisions. That is false and was checked: two ProtoTrees of the same depth have *identical* structure -- same leaf set, same root-to-leaf paths, same `_out_map` -- because `_init_tree` is deterministic given depth. There is only one topology. The asymmetry is entirely about which branch is frozen and what the threshold measures.
 
-**`base_modality: genetic` is NOT the method -- do not use it.** It exists, and
-it posts high accuracy (0.8993 val hard at t=0.9), but the headline number is
-meaningless: its **success rate is 0%**. Measured on all of t in
-{0, 0.5, 0.9, 0.95, 0.98, 0.99}, *not one test sample* is classified without
-genetic data. With genetic as the base the threshold keeps genetic where genetic
-is good, and since the root lies on all 1024 paths the root is always genetic,
-so every sample queries the barcode at depth 0. t=0.5 scoring exactly 0.9029 is
-the giveaway -- it *is* the genetic tree. Counting image-only *leaves* (552/1024
-there) hides this; always report the fraction of **samples** whose hard path
-contains no genetic node.
+**`base_modality: genetic` is NOT the method -- do not use it.** It exists, and it posts high accuracy (0.8993 val hard at t=0.9), but the headline number is meaningless: its **success rate is 0%**. Measured on all of t in {0, 0.5, 0.9, 0.95, 0.98, 0.99}, *not one test sample* is classified without genetic data. With genetic as the base the threshold keeps genetic where genetic is good, and since the root lies on all 1024 paths the root is always genetic, so every sample queries the barcode at depth 0. t=0.5 scoring exactly 0.9029 is the giveaway -- it *is* the genetic tree. Counting image-only *leaves* (552/1024 there) hides this; always report the fraction of **samples** whose hard path contains no genetic node.
 
-The real method is image-base: sigma(m) weights image, and the threshold
-measures the **image** tree's per-leaf val accuracy.
+The real method is image-base: σ(m) weights image, and the threshold measures the **image** tree's per-leaf val accuracy.
 
-`base_modality` is a real flag, not just a config swap: `MultiModalProtoTree.
-forward` routes its first argument through `img_tree`, so exchanging the trees
-alone feeds a 3-channel image into the 4-channel DNA trunk. The flag swaps the
-batch tensors with them, and `leaf_accuracy` takes a matching `key`.
+`base_modality` is a real flag, not just a config swap: `MultiModalProtoTree. forward` routes its first argument through `img_tree`, so exchanging the trees alone feeds a 3-channel image into the 4-channel DNA trunk. The flag swaps the batch tensors with them, and `leaf_accuracy` takes a matching `key`.
 
-Endpoints still behave: because the topology is shared, `t=0` reproduces the
-base tree exactly and `t=1` the substituting tree exactly, in either direction.
+Endpoints still behave: because the topology is shared, `t=0` reproduces the base tree exactly and `t=1` the substituting tree exactly, in either direction.
 
 ### The reference ALP recipe (audited against protopnext-image-genetic)
 
 `protopnet/train_multi_prototree.py`. Verified against the code, not the paper:
 
-- **Only three things train**: the genetic add-on layers, the genetic prototype
-  tensors, and the 1023 modality weights. **No backbone trains at all** --
-  `backbone_layers_override_lr=([], ...)` leaves the backbone param group empty
-  (`models/prototree.py:646`), so even the genetic trunk is never updated. This
-  is a bug in their code, not a choice, but it is what produced the results.
-- **50 epochs total** (15 warm + 35 joint, `phase_multiplier` 1). No last-only,
-  prune or project phase -- they are constructed and commented out of the list.
-  LR milestones are disabled, so `lr_step_gamma` does nothing.
+- **Only three things train**: the genetic add-on layers, the genetic prototype tensors, and the 1023 modality weights. **No backbone trains at all** -- `backbone_layers_override_lr=([], ...)` leaves the backbone param group empty (`models/prototree.py:646`), so even the genetic trunk is never updated. This is a bug in their code, not a choice, but it is what produced the results.
+- **50 epochs total** (15 warm + 35 joint, `phase_multiplier` 1). No last-only, prune or project phase -- they are constructed and commented out of the list. LR milestones are disabled, so `lr_step_gamma` does nothing.
 - `k_for_topk: 1`, batch size hard-coded 128 (`--batch-size` is ignored).
-- Per-branch architecture is hard-coded and ignores the CLI: image
-  `latent_dim_multiplier_exp 0` + **0** add-on layers; genetic `exp 2` (256 ch)
-  + **3** add-on layers. Backbones `resnet50[pretraining=inaturalist]` and
-  `genconv`.
-- Coefficients, **click defaults** (these win for CLI runs and differ from the
-  python signature): cluster -0.8, variability **-0.1**, orthogonality **1.0**,
-  modality_polarization **0.0**. The sweep driver calls `run(**params)` directly
-  and so gets the python defaults instead (0.0 / 0.0 / 0.01) -- check which path
-  a number came from before trusting it.
-- **Success rate** is computed post hoc, not during training: the fraction of
-  test samples whose hard-routed path has **all 10** nodes with sigma(m) > 0.5
-  (`analysis/leaf_accuracies.py:270-273`). The in-training `all_image_path_ratio`
-  is dead code -- its guard tests a dict key that `ProtoPNet.forward` has already
-  flattened away.
-- `analysis/filter.py` reports a variable named `balanced_accuracy` that is
-  **plain** accuracy (`total_correct / total_samples`), while
-  `analysis/leaf_accuracies.py` uses sklearn's balanced accuracy. Numbers from
-  the two are not comparable.
+- Per-branch architecture is hard-coded and ignores the CLI: image `latent_dim_multiplier_exp 0` + **0** add-on layers; genetic `exp 2` (256 ch)
+  + **3** add-on layers. Backbones `resnet50[pretraining=inaturalist]` and `genconv`.
+- Coefficients, **click defaults** (these win for CLI runs and differ from the python signature): cluster -0.8, variability **-0.1**, orthogonality **1.0**, modality_polarization **0.0**. The sweep driver calls `run(**params)` directly and so gets the python defaults instead (0.0 / 0.0 / 0.01) -- check which path a number came from before trusting it.
+- **Success rate** is computed post hoc, not during training: the fraction of test samples whose hard-routed path has **all 10** nodes with σ(m) > 0.5 (`analysis/leaf_accuracies.py:270-273`). The in-training `all_image_path_ratio` is dead code -- its guard tests a dict key that `ProtoPNet.forward` has already flattened away.
+- `analysis/filter.py` reports a variable named `balanced_accuracy` that is **plain** accuracy (`total_correct / total_samples`), while `analysis/leaf_accuracies.py` uses sklearn's balanced accuracy. Numbers from the two are not comparable.
 
-Two paper claims the code does not support: the split file
-`full_species_6_2_2_516_42` encodes *minimum per-species counts* 6/2/2 and
-reuses BIOSCAN-1M's own `split` column, so it is not a 60/20/20 re-split; and
-`analysis/leaf_accuracies.py:272` comments that the test set is 4478 samples,
-against the paper's 8,200.
+Two paper claims the code does not support: the split file `full_species_6_2_2_516_42` encodes *minimum per-species counts* 6/2/2 and reuses BIOSCAN-1M's own `split` column, so it is not a 60/20/20 re-split; and `analysis/leaf_accuracies.py:272` comments that the test set is 4478 samples, against the paper's 8,200.
 
 ### The paper's loss, where the code diverged from it (`Multimodal_ProtoTree.pdf`)
 
-`l_total = l_CE + k1 l_cluster + k2 l_ortho + k3 l_var + k4 l_wd + k5 l_routing`.
-`sigma(m_n)` weights **genetic** in ALP (the paper's `s^(I+G)_n` equation),
-which is this repo's convention; the paper's *CAL* section uses the opposite
-(`sigma(m_j)` weights image), which is where the reference code's
-`img_weights = sigmoid(m)` comes from. The `m_n = tau ... m_n = tau` typo in the
-threshold rule is in the published paper. There is **no depth-dependent
-regulariser** in the paper -- `DepthWeightedModalityCost` was an idea of ours,
-it works exactly as designed, it buys zero accuracy, coefficient now 0.
+`ℓ_total = ℓ_CE + k₁ℓ_cluster + k₂ℓ_ortho + k₃ℓ_var + k₄ℓ_wd + k₅ℓ_routing`. `σ(m_n)` weights **genetic** in ALP (the paper's `s^(I+G)_n` equation), which is this repo's convention; the paper's *CAL* section uses the opposite (`σ(m_j)` weights image), which is where the reference code's `img_weights = sigmoid(m)` comes from. The `m_n = τ … m_n = τ` typo in the threshold rule is in the published paper. There is **no depth-dependent regulariser** in the paper -- `DepthWeightedModalityCost` was an idea of ours, it works exactly as designed, it buys zero accuracy, coefficient now 0.
 
-**The loss functions compute the paper's equations verbatim. Their coefficient
-signs therefore do NOT match Table 10, and must not be copied from it.** The
-paper is internally inconsistent on exactly two terms: its equations for
-`l_var` and `l_routing` each carry a leading minus that the reference
-implementation does not have, while Table 10's ranges are written for the
-reference. Equation and table together point both terms the wrong way. We keep
-the equations and take the *intent* from the prose, which is unambiguous
-("encourage diversity", "polarize towards +-infinity"). Table 10's magnitudes
-still carry over; only the signs do not.
+**The loss functions compute the paper's equations verbatim. Their coefficient signs therefore do NOT match Table 10, and must not be copied from it.** The paper is internally inconsistent on exactly two terms: its equations for `ℓ_var` and `ℓ_routing` each carry a leading minus that the reference implementation does not have, while Table 10's ranges are written for the reference. Equation and table together point both terms the wrong way. We keep the equations and take the *intent* from the prose, which is unambiguous ("encourage diversity", "polarize towards ±∞"). Table 10's magnitudes still carry over; only the signs do not.
 
-- **`l_routing` was backwards, and this one was live.**
-  `l_routing = (1/P) sum_n [sigma log sigma + (1-sigma) log(1-sigma)]` is
-  *negative* entropy: -log 2 at sigma = 0.5, rising to 0 at the poles. It is
-  minimised at an even mixture, so **k5 must be negative** to polarize. Table
-  10 fixes k5 = +0.01, which anti-polarizes; the reference computes the same
-  expression and its own comment ("lower, more negative entropy = more
-  polarized") has the direction backwards. It never bit them -- their CLI
-  default is 0. **Ours ran at +1.0**: a hundred times the magnitude, pointing
-  the wrong way, pulling every modality weight toward sigma = 0.5 and erasing
-  the threshold assignment that is where ALP's accuracy comes from. Now -0.01.
-  Verified by gradient: descent grows `|m|` at every m.
-- **`l_var` was the wrong quantity, and its sign is a trap.** The paper's
-  variance is over the **P prototypes at one spatial location**, averaged over
-  locations; this repo's trainer and the reference's `VariabilityLoss` both
-  take variance across the **batch** per prototype. We now compute the paper's.
-  Its equation is already negated, so **k3 must be positive** (+0.414) to
-  encourage diversity; Table 10's `[-1.5, 0]` would double-negate and suppress
-  it. On the trained bioscan trees the un-negated variance is 2.9e-2 (image)
-  and 8.9e-3 (genetic); a near-zero reading on an *untrained* tree is dead
-  relu, not a bug.
-- **Success rate was never computed during training.** It is the paper's
-  headline number and the thing the method exists for. What was logged instead
-  was a count of image-only *leaves*, which flatters the result -- a leaf can be
-  image-only while sitting behind a genetic ancestor, so nothing reaches it
-  without a barcode query. It now rides on `evaluate`'s existing forward pass
-  and prints every epoch. Cross-check: init reports "all-image paths cover
-  75.54% of samples" and the measured val success rate comes out 74.7%, by
-  different code paths.
-- **Prototype projection was missing.** The paper projects at the end of
-  training. `project_prototypes` pins the trained branch's prototypes to their
-  strongest real patch; the run reports val/test before and after and writes
-  `model_projected.pt` beside `model.pt`.
+- **`ℓ_routing` was backwards, and this one was live.** `ℓ_routing = (1/P) Σ_n [σ log σ + (1 − σ) log(1 − σ)]` is *negative* entropy: -log 2 at σ = 0.5, rising to 0 at the poles. It is minimised at an even mixture, so **k₅ must be negative** to polarize. Table 10 fixes k₅ = +0.01, which anti-polarizes; the reference computes the same expression and its own comment ("lower, more negative entropy = more polarized") has the direction backwards. It never bit them -- their CLI default is 0. **Ours ran at +1.0**: a hundred times the magnitude, pointing the wrong way, pulling every modality weight toward σ = 0.5 and erasing the threshold assignment that is where ALP's accuracy comes from. Now -0.01. Verified by gradient: descent grows `|m|` at every m.
+- **`ℓ_var` was the wrong quantity, and its sign is a trap.** The paper's variance is over the **P prototypes at one spatial location**, averaged over locations; this repo's trainer and the reference's `VariabilityLoss` both take variance across the **batch** per prototype. We now compute the paper's. Its equation is already negated, so **k₃ must be positive** (+0.414) to encourage diversity; Table 10's `[-1.5, 0]` would double-negate and suppress it. On the trained bioscan trees the un-negated variance is 2.9e-2 (image) and 8.9e-3 (genetic); a near-zero reading on an *untrained* tree is dead relu, not a bug.
+- **Success rate was never computed during training.** It is the paper's headline number and the thing the method exists for. What was logged instead was a count of image-only *leaves*, which flatters the result -- a leaf can be image-only while sitting behind a genetic ancestor, so nothing reaches it without a barcode query. It now rides on `evaluate`'s existing forward pass and prints every epoch. Cross-check: init reports "all-image paths cover 75.54% of samples" and the measured val success rate comes out 74.7%, by different code paths.
+- **Prototype projection was missing.** The paper projects at the end of training. `project_prototypes` pins the trained branch's prototypes to their strongest real patch; the run reports val/test before and after and writes `model_projected.pt` beside `model.pt`.
 
-Table 10's other values, whose signs are not in dispute: cluster `[-1.5, 0]`
-(ours -0.8, and our `+max sim` convention matches), orthogonality
-`1e-5 .. 0.1`, weight decay `1e-5 .. 1.0` (searched, not off), backbone lr
-`1e-5 .. 1e-2`, prototype lr `1e-3 .. 0.1`, add-on lr `1e-4 .. 0.1`. No
-modality-weight lr is listed. Our orthogonality 0.16 sits just above their
-range and our weight decay is 0; both are our own trees' swept values, kept
-deliberately.
+Table 10's other values, whose signs are not in dispute: cluster `[-1.5, 0]` (ours -0.8, and our `+max sim` convention matches), orthogonality `1e-5 .. 0.1`, weight decay `1e-5 .. 1.0` (searched, not off), backbone lr `1e-5 .. 1e-2`, prototype lr `1e-3 .. 0.1`, add-on lr `1e-4 .. 0.1`. No modality-weight lr is listed. Our orthogonality 0.16 sits just above their range and our weight decay is 0; both are our own trees' swept values, kept deliberately.
 
-Also: `tau` defaults to 3, not 10, for the saturation reason in the step-function
-note above; and `k_for_topk` must stay at whatever the two trees were trained
-with (3 here) -- it is not an ALP-time knob.
+Also: `tau` defaults to 3, not 10, for the saturation reason in the step-function note above; and `k_for_topk` must stay at whatever the two trees were trained with (3 here) -- it is not an ALP-time knob.
 
 ### t=0.9 cannot reach 85%, and why (measured, not argued)
 
-Target was >=0.85 val hard balanced at t=0.9. Best achieved is **0.7951 val /
-0.7946 test** hard balanced at 56.1% test success rate (`alpK_t0.9_reg`;
-0.7987 at its best epoch, and projection costs nothing: 0.7949 / 0.7945). The
-limit is structural and the bound is tight enough to stop tuning against:
+Target was ≥0.85 val hard balanced at t=0.9. Best achieved is **0.7951 val / 0.7946 test** hard balanced at 56.1% test success rate (`alpK_t0.9_reg`; 0.7987 at its best epoch, and projection costs nothing: 0.7949 / 0.7945). The limit is structural and the bound is tight enough to stop tuning against:
 
 | | balanced |
 |---|---|
 | ALP as trained (fresh genetic, ortho 300, modality frozen) | 0.7919 |
 | + optimal leaf relabelling, actual routing | 0.7988 |
-| + perfect genetic routing, image frozen | **0.8371** <- ceiling |
+| + perfect genetic routing, image frozen | **0.8371** ← ceiling |
 | target | 0.8500 |
 
-**The bottleneck is routing, not the leaves.** Relabelling every leaf optimally
-against the trained model's own routing buys 0.7 points. 536 leaves are reached
-covering 499 of 506 classes, so leaf capacity is not being wasted either.
+**The bottleneck is routing, not the leaves.** Relabelling every leaf optimally against the trained model's own routing buys 0.7 points. 536 leaves are reached covering 499 of 506 classes, so leaf capacity is not being wasted either.
 
-**Why the ceiling exists.** Success rate counts samples whose whole path is
-image, so a nonzero success rate forces the root to be image -- the root lies on
-all 1024 paths. Image nodes therefore confine every sample to a subtree before
-any genetic node is consulted, and a subtree with L leaves can emit at most L
-classes. Walking each sample with image routing to its first genetic node,
-granting perfect genetic routing below and an optimal leaf assignment, caps
-t=0.9 at 0.8371. The confinement nodes form an antichain, so the subtrees are
-disjoint and that accounting is sound. By the same computation the ceiling is
-0.8190 at t=0.8, 0.8439 at t=0.95, and only reaches 0.8500 at t=0.99, where
-success has fallen to 22.8%.
+**Why the ceiling exists.** Success rate counts samples whose whole path is image, so a nonzero success rate forces the root to be image -- the root lies on all 1024 paths. Image nodes therefore confine every sample to a subtree before any genetic node is consulted, and a subtree with L leaves can emit at most L classes. Walking each sample with image routing to its first genetic node, granting perfect genetic routing below and an optimal leaf assignment, caps t=0.9 at 0.8371. The confinement nodes form an antichain, so the subtrees are disjoint and that accounting is sound. By the same computation the ceiling is 0.8190 at t=0.8, 0.8439 at t=0.95, and only reaches 0.8500 at t=0.99, where success has fallen to 22.8%.
 
-**A bound that looks much better is wrong.** Giving every genetic-touching
-sample its true label yields 0.9452, but that implicitly lets one leaf emit
-many classes. A leaf emits exactly one. Do not use it.
+**A bound that looks much better is wrong.** Giving every genetic-touching sample its true label yields 0.9452, but that implicitly lets one leaf emit many classes. A leaf emits exactly one. Do not use it.
 
 What was tried, all at t=0.9:
 
-- **Fresh genetic branch** (random prototypes + add-on over the pretrained
-  GeneticCNN trunk): 0.7928, against 0.7865 for the pretrained branch under the
-  old config. Helps slightly. Flat from epoch 13 to 119 -- the full 120-epoch
-  run moved 0.7928 -> 0.7902 -- while train NLL kept falling 0.247 -> 0.165.
-  That is overfitting, not slow convergence: more epochs do not help, despite
-  the standalone genetic tree having needed 480. Do not spend another long run
-  on epochs here.
+- **Fresh genetic branch** (random prototypes + add-on over the pretrained GeneticCNN trunk): 0.7928, against 0.7865 for the pretrained branch under the old config. Helps slightly. Flat from epoch 13 to 119 -- the full 120-epoch run moved 0.7928 → 0.7902 -- while train NLL kept falling 0.247 → 0.165. That is overfitting, not slow convergence: more epochs do not help, despite the standalone genetic tree having needed 480. Do not spend another long run on epochs here.
 - **Pretrained genetic branch**, same everything else: 0.7875. Slightly worse.
-- **Trainable image branch** (the only thing that can exceed 0.8371): 0.7800.
-  Worse. Note the first attempt at this was invalid -- it applied the genetic
-  tree's orthogonality coefficient of 300 to the image prototypes, which were
-  trained at 0.163, roughly 1800x too strong. The 0.7800 is from the rerun with
-  per-branch coefficients.
-- **Freezing the modality weights** is worth ~1.4 points and should be the
-  default when the threshold assignment is what you want to keep: released at
-  epoch 20, genetic nodes drained 57.3% -> 43.8%, success rose 55.3% -> 71.3%
-  and accuracy fell 0.7927 -> 0.7789.
-- **Weight decay + barcode augmentation**: 0.7951, the best of the lot. Both
-  were simply absent -- `weight_decay` was 0 against the paper's 1e-5..1.0
-  search, and **this repo had no genetic augmentation at all**, so barcodes
-  reached the prototype layer through a deterministic `encode_dna` and were
-  memorised. `augment_dna` (insertion/deletion/substitution, a no-op when
-  unconfigured) plus `weight_decay: 1e-3` raised accuracy while *raising* train
-  NLL, which is what a genuine regularisation fix looks like. Pass rates via
-  `gen_augmentation` in the ALP config; it merges into the dataset's
-  augmentation dict rather than replacing it.
-- **The image ProtoTree cannot be improved locally, by any of three routes.**
-  It is overfit, not undertrained (train 0.955 / val 0.719 on resume), despite
-  having had only 15 + 60 epochs against the genetic tree's 480.
-  (a) *Resuming at full lr* drops it to 0.719.
-  (b) *Fine-tuning with the missing regularisation* -- weight decay 1e-4, crop
-  0.8->0.7, jitter 0.1->0.2, lrs at a tenth -- degrades it monotonically,
-  0.7759 -> 0.7704 -> 0.7669. It sits at a local optimum; gentle training only
-  walks away from it.
-  (c) *Retraining the prototype layer from scratch* over the trunk collapses:
-  `cluster` reaches 0.9999 and NLL pins at 6.2266 = ln(506), exactly uniform.
-  The cluster term (coefficient -0.8) maximises max-similarity, and over a
-  trunk whose geometry was already adapted to the old prototype layer it drives
-  every prototype to match every patch. The `log.abandon` gate firing at epoch
-  14 is a symptom; the run is dead at epoch 1.
-  The two failure modes box each other in: fixing the overfitting needs
-  regularisation present from the start of prototype training, and that is the
-  configuration that collapses. Improving the image tree therefore means a
-  proper sweep on the cluster, not local tinkering.
+- **Trainable image branch** (the only thing that can exceed 0.8371): 0.7800. Worse. Note the first attempt at this was invalid -- it applied the genetic tree's orthogonality coefficient of 300 to the image prototypes, which were trained at 0.163, roughly 1800× too strong. The 0.7800 is from the rerun with per-branch coefficients.
+- **Freezing the modality weights** is worth ~1.4 points and should be the default when the threshold assignment is what you want to keep: released at epoch 20, genetic nodes drained 57.3% → 43.8%, success rose 55.3% → 71.3% and accuracy fell 0.7927 → 0.7789.
+- **Weight decay + barcode augmentation**: 0.7951, the best of the lot. Both were simply absent -- `weight_decay` was 0 against the paper's 1e-5..1.0 search, and **this repo had no genetic augmentation at all**, so barcodes reached the prototype layer through a deterministic `encode_dna` and were memorised. `augment_dna` (insertion/deletion/substitution, a no-op when unconfigured) plus `weight_decay: 1e-3` raised accuracy while *raising* train NLL, which is what a genuine regularisation fix looks like. Pass rates via `gen_augmentation` in the ALP config; it merges into the dataset's augmentation dict rather than replacing it.
+- **The image ProtoTree cannot be improved locally, by any of three routes.** It is overfit, not undertrained (train 0.955 / val 0.719 on resume), despite having had only 15 + 60 epochs against the genetic tree's 480. (a) *Resuming at full lr* drops it to 0.719. (b) *Fine-tuning with the missing regularisation* -- weight decay 1e-4, crop 0.8→0.7, jitter 0.1→0.2, lrs at a tenth -- degrades it monotonically, 0.7759 → 0.7704 → 0.7669. It sits at a local optimum; gentle training only walks away from it. (c) *Retraining the prototype layer from scratch* over the trunk collapses: `cluster` reaches 0.9999 and NLL pins at 6.2266 = ln(506), exactly uniform. The cluster term (coefficient -0.8) maximises max-similarity, and over a trunk whose geometry was already adapted to the old prototype layer it drives every prototype to match every patch. The `log.abandon` gate firing at epoch 14 is a symptom; the run is dead at epoch 1. The two failure modes box each other in: fixing the overfitting needs regularisation present from the start of prototype training, and that is the configuration that collapses. Improving the image tree therefore means a proper sweep on the cluster, not local tinkering.
 
-**The trunk is recoverable from the tree.** `saved/backbones/bioscan1m_resnet34`
-was missing on this machine, but the 432 resnet34 tensors are inside the staged
-ProtoTree under the `backbone.` prefix; strip it and they load as a
-`backbone_checkpoint`. Extracted and staged with provenance in `source.json`.
+**The trunk is recoverable from the tree.** `saved/backbones/bioscan1m_resnet34` was missing on this machine, but the 432 resnet34 tensors are inside the staged ProtoTree under the `backbone.` prefix; strip it and they load as a `backbone_checkpoint`. Extracted and staged with provenance in `source.json`.
 
-**How good does the base tree have to be, and does such a tree exist?**
-Substituting the genetic tree (0.8965) into the frozen base role gives a t=0.9
-ceiling of 0.9035, against 0.8371 for the image tree at 0.7759. (That row is a
-scaling probe, not a usable config -- its "success" is base-only path coverage,
-which for a genetic base means 0% *image* success.) Interpolating, the base
-tree needs roughly **0.81**, about 3 points, for 0.85 to become reachable.
+**How good does the base tree have to be, and does such a tree exist?** Substituting the genetic tree (0.8965) into the frozen base role gives a t=0.9 ceiling of 0.9035, against 0.8371 for the image tree at 0.7759. (That row is a scaling probe, not a usable config -- its "success" is base-only path coverage, which for a genetic base means 0% *image* success.) Interpolating, the base tree needs roughly **0.81**, about 3 points, for 0.85 to become reachable.
 
-**No such image tree exists.** Scanning every `prototree_resnet*_bioscan1m`
-sweep on the cluster, the best hard balanced accuracy ever reached is **0.7769**
-(resnet34), then 0.7768 (r101), 0.7578 (r152), 0.7483 (r50), 0.7097 (r18). The
-staged tree at 0.7759 is already within 0.001 of the best the project has
-produced, across five backbones and a full sweep budget. So the gap to 0.81 is
-not a tuning gap that another sweep would close -- that experiment has been
-run. 0.85 at t=0.9 needs a better image ProtoTree *recipe*, not more search.
+**No such image tree exists.** Scanning every `prototree_resnet*_bioscan1m` sweep on the cluster, the best hard balanced accuracy ever reached is **0.7769** (resnet34), then 0.7768 (r101), 0.7578 (r152), 0.7483 (r50), 0.7097 (r18). The staged tree at 0.7759 is already within 0.001 of the best the project has produced, across five backbones and a full sweep budget. So the gap to 0.81 is not a tuning gap that another sweep would close -- that experiment has been run. 0.85 at t=0.9 needs a better image ProtoTree *recipe*, not more search.
 
-- **Trainable image branch, tested twice.** 0.7800 without weight decay or
-  barcode augmentation, 0.7947 with them -- against 0.7951 for the same recipe
-  with image frozen. It is the only configuration not bound by 0.8371, and it
-  does not exceed it; with small lrs the branch barely moves and with larger
-  ones it degrades.
+- **Trainable image branch, tested twice.** 0.7800 without weight decay or barcode augmentation, 0.7947 with them -- against 0.7951 for the same recipe with image frozen. It is the only configuration not bound by 0.8371, and it does not exceed it; with small lrs the branch barely moves and with larger ones it degrades.
 
-**Orthogonality is per branch and must match the branch.** The genetic tree was
-trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the
-image tree at 0.163 (1023 in 512). The ALP configs had been running the genetic
-branch at 0.16. `loss.orthogonality` applies to genetic,
-`loss.orthogonality_image` to image.
+**Orthogonality is per branch and must match the branch.** The genetic tree was trained at 300 (1023 prototypes in 1024 dims, which collapse without it) and the image tree at 0.163 (1023 in 512). The ALP configs had been running the genetic branch at 0.16. `loss.orthogonality` applies to genetic, `loss.orthogonality_image` to image.
 
-To actually reach 0.85 the image tree has to route better -- its own balanced
-accuracy on the samples it keeps is 0.5841. That means a stronger image
-ProtoTree, not more ALP tuning. Only the resnet34 one (0.7777) is staged.
+To actually reach 0.85 the image tree has to route better -- its own balanced accuracy on the samples it keeps is 0.5841. That means a stronger image ProtoTree, not more ALP tuning. Only the resnet34 one (0.7777) is staged.
 
 ### The leaf-keep rule does not rescue t=0.9 either
 
-The threshold compares *plain* per-leaf accuracy against t while we report
-*balanced* accuracy, which looked like a real mismatch worth exploiting.
-Measured, with the capacity-respecting bound, it is not:
+The threshold compares *plain* per-leaf accuracy against t while we report *balanced* accuracy, which looked like a real mismatch worth exploiting. Measured, with the capacity-respecting bound, it is not:
 
 | leaf-keep rule | success | ceiling |
 |---|---|---|
 | `acc_l > 0.9` (the method) | 55.2% | 0.8371 |
 | `acc_l > 0.95` | 39.4% | 0.8439 |
-| image >= genetic at same leaf | 58.2% | 0.8224 |
+| image ≥ genetic at same leaf | 58.2% | 0.8224 |
 | **balanced `acc_l` > anything in 0.5..0.9** | 15.9% | **0.8515** |
 | `acc_l == 1.0` | 15.9% | 0.8515 |
 
-Balanced per-leaf accuracy is degenerate as a selector: a leaf emits one class,
-so it scores 1.0 on a pure leaf and under 0.5 on any mixed one, with nothing in
-between. Every threshold from 0.5 to 0.9 therefore picks exactly the pure
-leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any
-rule reaches, clears 0.85 by 0.0015, and costs almost all image-only
-classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
+Balanced per-leaf accuracy is degenerate as a selector: a leaf emits one class, so it scores 1.0 on a pure leaf and under 0.5 on any mixed one, with nothing in between. Every threshold from 0.5 to 0.9 therefore picks exactly the pure leaves and collapses onto `acc_l == 1.0`. Its 0.8515 is the best ceiling any rule reaches, clears 0.85 by 0.0015, and costs almost all image-only classification. Runs land ~4 points under their ceiling, so it delivers ~0.81.
 
 ### Best t=0.9 results, and the ~4.4-point gap that bounds them
 
@@ -703,80 +328,27 @@ Two operating points, both at t=0.9, differing only in how `acc_l` is measured:
 | `alpK_t0.9_reg` | plain | 55.2% | 0.7951 | 0.7946 | 0.8371 |
 | **`alpN_t0.9_balleaf`** | **balanced** | **17.0%** | **0.8077** | **0.8053** | 0.8515 |
 
-A **fresh** genetic branch wins at both operating points: pretrained scores
-0.7875 at the plain selector and 0.7850 at the balanced one, against 0.7946 and
-0.8053 fresh. The plausible-sounding argument that pretrained prototypes should
-transfer better once genetic owns 69% of the nodes was tested and is wrong --
-they stay anchored to the splits they made in their own tree regardless of how
-much of the fused tree is genetic. Always `random_init: true`.
+A **fresh** genetic branch wins at both operating points: pretrained scores 0.7875 at the plain selector and 0.7850 at the balanced one, against 0.7946 and 0.8053 fresh. The plausible-sounding argument that pretrained prototypes should transfer better once genetic owns 69% of the nodes was tested and is wrong -- they stay anchored to the splits they made in their own tree regardless of how much of the fused tree is genetic. Always `random_init: true`.
 
-`leaf_accuracy_metric: balanced` measures acc_l as mean per-class recall at the
-leaf -- the metric we actually report -- instead of plain accuracy. It keeps
-only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the
-genetic branch and lets the strong modality do most of the routing. Worth +1.3
-points, bought by dropping success from 55% to 17%.
+`leaf_accuracy_metric: balanced` measures acc_l as mean per-class recall at the leaf -- the metric we actually report -- instead of plain accuracy. It keeps only near-pure leaves (97 of 519 reached), which puts 69.3% of nodes on the genetic branch and lets the strong modality do most of the routing. Worth +1.3 points, bought by dropping success from 55% to 17%.
 
-**The genetic branch is not capacity-limited either.** On N's recipe, widening
-it to `proto_channels: 2048` gives test 0.8049 and adding a third add-on layer
-gives 0.8005, against 0.8053 unchanged. Capacity was decisive for the
-standalone genetic tree (0.3151 -> 0.90), so this is worth knowing: inside the
-ALP it buys nothing.
+**The genetic branch is not capacity-limited either.** On N's recipe, widening it to `proto_channels: 2048` gives test 0.8049 and adding a third add-on layer gives 0.8005, against 0.8053 unchanged. Capacity was decisive for the standalone genetic tree (0.3151 → 0.90), so this is worth knowing: inside the ALP it buys nothing.
 
-**The cluster term is not gradient-starved**, though it looks like it should
-be. It is computed on the *combined* similarity, and at an image node that
-entry is pure frozen image with no gradient, so with 314 of 1023 nodes frozen
-the per-sample argmax might often land somewhere that teaches the genetic
-prototypes nothing. Measured: it lands on a frozen node for **0.1%** of
-samples. Not a defect; do not "fix" it.
+**The cluster term is not gradient-starved**, though it looks like it should be. It is computed on the *combined* similarity, and at an image node that entry is pure frozen image with no gradient, so with 314 of 1023 nodes frozen the per-sample argmax might often land somewhere that teaches the genetic prototypes nothing. Measured: it lands on a frozen node for **0.1%** of samples. Not a defect; do not "fix" it.
 
-**Depth 11 does not shrink the gap either, measured end to end.** The one cell
-previously argued from a bound rather than run: depth-11 trees with the
-balanced selector (`alpR_t0.9_d11_balleaf`) gives 0.8068 val / **0.8047 test**
-at 14.5% success, against a 0.8513 ceiling -- a 4.2-point gap, indistinguishable
-from the 4.4 at depth 10. Doubling the leaves moved neither the ceiling
-(0.8515 -> 0.8513) nor the gap, so the gap is not leaf-capacity-bound. It also
-costs success rate (17.0% -> 14.5%) for no accuracy, so depth 10 is the better
-operating point.
+**Depth 11 does not shrink the gap either, measured end to end.** The one cell previously argued from a bound rather than run: depth-11 trees with the balanced selector (`alpR_t0.9_d11_balleaf`) gives 0.8068 val / **0.8047 test** at 14.5% success, against a 0.8513 ceiling -- a 4.2-point gap, indistinguishable from the 4.4 at depth 10. Doubling the leaves moved neither the ceiling (0.8515 → 0.8513) nor the gap, so the gap is not leaf-capacity-bound. It also costs success rate (17.0% → 14.5%) for no accuracy, so depth 10 is the better operating point.
 
-**A warm phase for the genetic trunk does not help, and the trunk was never
-being damaged.** The standalone genetic tree trained 30 warm + 470 joint, while
-the ALP trains backbone, add-on and prototypes jointly from epoch 0 -- so with
-`random_init` a random prototype layer backpropagates into a pretrained trunk
-from the first step. Plausible, and wrong: `genetic_warm_epochs: 20` gives
-0.8035 test against N's 0.8053, and releasing the trunk at epoch 20 produces no
-jump at all (0.8004 -> 0.7985 -> 0.7999 -> 0.8012). If joint training had been
-damaging the trunk, unfreezing would have shown it. The flag exists if needed;
-leave it at 0.
+**A warm phase for the genetic trunk does not help, and the trunk was never being damaged.** The standalone genetic tree trained 30 warm + 470 joint, while the ALP trains backbone, add-on and prototypes jointly from epoch 0 -- so with `random_init` a random prototype layer backpropagates into a pretrained trunk from the first step. Plausible, and wrong: `genetic_warm_epochs: 20` gives 0.8035 test against N's 0.8053, and releasing the trunk at epoch 20 produces no jump at all (0.8004 → 0.7985 → 0.7999 → 0.8012). If joint training had been damaging the trunk, unfreezing would have shown it. The flag exists if needed; leave it at 0.
 
-**Thirteen configurations converge to 0.800-0.809 test.** Across k_for_topk
-{1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch,
-plain and balanced leaf selectors, two genetic widths, two add-on depths, both
-tree depths, with and without a genetic warm phase, and with and without
-weight decay and barcode augmentation. That is a plateau, not an unlucky
-search. The ~4.4-point gap to the ceiling is a property of fusing a
-0.78 image tree with a 0.90 genetic tree under a per-node modality weight, not
-of any hyperparameter.
+**Thirteen configurations converge to 0.800-0.809 test.** Across k_for_topk {1,3,5}, fresh and pretrained genetic init, frozen and trainable image branch, plain and balanced leaf selectors, two genetic widths, two add-on depths, both tree depths, with and without a genetic warm phase, and with and without weight decay and barcode augmentation. That is a plateau, not an unlucky search. The ~4.4-point gap to the ceiling is a property of fusing a 0.78 image tree with a 0.90 genetic tree under a per-node modality weight, not of any hyperparameter.
 
-**`k_for_topk` does not matter for the ALP's genetic branch**, which is worth
-knowing because it is the decisive knob when training a ProtoTree standalone.
-On N's recipe with the branch freshly initialised, k = 1 / 3 / 5 give test
-0.8035 / 0.8053 / 0.8039. The epoch-0 spread is enormous -- 0.7138 / 0.6122 /
-0.5751 -- and converges away entirely by epoch 70. Use `model_override` on a
-`random_init` branch if you want to try architecture changes there; it refuses
-to apply to a loaded checkpoint, whose prototypes were trained under the
-original shape.
+**`k_for_topk` does not matter for the ALP's genetic branch**, which is worth knowing because it is the decisive knob when training a ProtoTree standalone. On N's recipe with the branch freshly initialised, k = 1 / 3 / 5 give test 0.8035 / 0.8053 / 0.8039. The epoch-0 spread is enormous -- 0.7138 / 0.6122 / 0.5751 -- and converges away entirely by epoch 70. Use `model_override` on a `random_init` branch if you want to try architecture changes there; it refuses to apply to a loaded checkpoint, whose prototypes were trained under the original shape.
 
-**Trained ALPs land ~4.4 points under their ceiling, at both operating points**
-(0.7951 vs 0.8371; 0.8077 vs 0.8515). That gap is stable across configurations
-that differ wildly in success rate and genetic-node fraction, so treat it as
-the planning constant: a configuration needs a ceiling near **0.89** to deliver
-0.85, and the highest ceiling that exists anywhere in this design is 0.8515.
+**Trained ALPs land ~4.4 points under their ceiling, at both operating points** (0.7951 vs 0.8371; 0.8077 vs 0.8515). That gap is stable across configurations that differ wildly in success rate and genetic-node fraction, so treat it as the planning constant: a configuration needs a ceiling near **0.89** to deliver 0.85, and the highest ceiling that exists anywhere in this design is 0.8515.
 
 ### Every way of improving the image ProtoTree, measured
 
-The image tree's routing quality is the binding constraint on t=0.9, and it
-needs ~0.81. Six attempts, including from the genuine cluster classifier
-backbone:
+The image tree's routing quality is the binding constraint on t=0.9, and it needs ~0.81. Six attempts, including from the genuine cluster classifier backbone:
 
 | attempt | val hard |
 |---|---|
@@ -787,43 +359,26 @@ backbone:
 | resume staged at full lr | 0.7190 |
 | fresh prototypes over a trunk extracted from a ProtoTree | never learned |
 
-**Regularisation does not fix this tree.** Weight decay 1e-4 with crop 0.6 /
-jitter 0.3 left train at 0.9934 and took val *down* to 0.7503. It is overfit,
-but not in a way more decay or augmentation reaches -- the capacity is in the
-1023-prototype routing layer, not the trunk. The one thing that did help was
-depth 11, worth +0.5 points.
+**Regularisation does not fix this tree.** Weight decay 1e-4 with crop 0.6 / jitter 0.3 left train at 0.9934 and took val *down* to 0.7503. It is overfit, but not in a way more decay or augmentation reaches -- the capacity is in the 1023-prototype routing layer, not the trunk. The one thing that did help was depth 11, worth +0.5 points.
 
-Best image tree obtainable is 0.7808 against the ~0.81 needed, and that tree's
-own t=0.9 ceiling is 0.8481. Combined with the cluster sweeps topping out at
-0.7769 across five backbones, the conclusion is that **0.85 at t=0.9 needs a
-different ProtoTree recipe, not a better-tuned one.**
+Best image tree obtainable is 0.7808 against the ~0.81 needed, and that tree's own t=0.9 ceiling is 0.8481. Combined with the cluster sweeps topping out at 0.7769 across five backbones, the conclusion is that **0.85 at t=0.9 needs a different ProtoTree recipe, not a better-tuned one.**
 
 ### The complete t=0.9 grid: every ceiling converges on ~0.85
 
-Both levers that raise the ceiling -- tree depth and the leaf-keep rule -- were
-measured against each other. They do not compose; the bound is an asymptote.
+Both levers that raise the ceiling -- tree depth and the leaf-keep rule -- were measured against each other. They do not compose; the bound is an asymptote.
 
 | leaf-keep rule | depth 10 | depth 11 |
 |---|---|---|
 | `acc_l > 0.9` (the method) | 0.8371 | 0.8481 |
 | `acc_l > 0.95` | 0.8439 | 0.8508 |
-| image >= genetic at same leaf | 0.8224 | 0.8295 |
+| image ≥ genetic at same leaf | 0.8224 | 0.8295 |
 | `acc_l == 1.0`, and balanced `acc_l` at any t | **0.8515** | 0.8513 |
 
-The best ceiling anywhere is 0.8515, which beats the 0.85 target by 0.0015 and
-costs almost all image-only classification (13.8-15.9% success). Trained ALPs
-land about 4 points under their ceiling -- 0.7951 against 0.8371 -- so no cell
-in this grid delivers 0.85 in practice. Stop looking for a configuration; the
-limit is the image tree's routing quality, and that needs a better ProtoTree
-recipe, not a better ALP setting.
+The best ceiling anywhere is 0.8515, which beats the 0.85 target by 0.0015 and costs almost all image-only classification (13.8-15.9% success). Trained ALPs land about 4 points under their ceiling -- 0.7951 against 0.8371 -- so no cell in this grid delivers 0.85 in practice. Stop looking for a configuration; the limit is the image tree's routing quality, and that needs a better ProtoTree recipe, not a better ALP setting.
 
 ### Depth does not rescue t=0.9 either (depth 11 measured)
 
-Depth is the one ProtoTree knob this file records as pinned (10) and never
-swept, and leaf capacity is genuinely part of the t=0.9 ceiling -- a sample
-confined to a subtree with L leaves can be given at most L classes. Holding the
-depth-10 confinement fixed and doubling L predicts a ceiling of 0.9367. **That
-prediction is wrong and the error is instructive.**
+Depth is the one ProtoTree knob this file records as pinned (10) and never swept, and leaf capacity is genuinely part of the t=0.9 ceiling -- a sample confined to a subtree with L leaves can be given at most L classes. Holding the depth-10 confinement fixed and doubling L predicts a ceiling of 0.9367. **That prediction is wrong and the error is instructive.**
 
 Trained both trees at depth 11 (they must share depth) and measured:
 
@@ -833,39 +388,20 @@ Trained both trees at depth 11 (they must share depth) and measured:
 | genetic tree val hard | 0.8958 | **0.8246** |
 | t=0.9 ceiling | 0.8371 | **0.8481** |
 
-The ceiling rises only 1.1 points, not 10, because a deeper tree also puts
-*more image nodes on every path* before the first genetic one. Tighter
-confinement cancels most of the extra leaf capacity. The real trend is about
-+0.011 per level, so even depth 13 would only reach ~0.87 as a *bound*, while
-achieved accuracy runs ~4 points under the bound.
+The ceiling rises only 1.1 points, not 10, because a deeper tree also puts *more image nodes on every path* before the first genetic one. Tighter confinement cancels most of the extra leaf capacity. The real trend is about +0.011 per level, so even depth 13 would only reach ~0.87 as a *bound*, while achieved accuracy runs ~4 points under the bound.
 
-Worse, **the genetic tree degrades badly with depth**: 0.8958 -> 0.8246. At
-2047 prototypes in a 1024-dim latent it is over-complete, which is the same
-collapse pressure `orthogonality: 300` was tuned against at 1023.
+Worse, **the genetic tree degrades badly with depth**: 0.8958 → 0.8246. At 2047 prototypes in a 1024-dim latent it is over-complete, which is the same collapse pressure `orthogonality: 300` was tuned against at 1023.
 
-Since 0.8481 is an *upper* bound granting perfect genetic routing and optimal
-leaf assignment, a depth-11 ALP cannot reach 0.85 at t=0.9. No run required.
+Since 0.8481 is an *upper* bound granting perfect genetic routing and optimal leaf assignment, a depth-11 ALP cannot reach 0.85 at t=0.9. No run required.
 
 Two diagnostic corrections worth keeping:
 
-- **`cluster` -> 1.0 within a few epochs is normal, not prototype collapse.**
-  The genetic tree that reached 0.8916 hits 0.9989 by epoch 3; the image tree
-  that reached 0.7072 hits 0.998 by epoch 1. The real "not learning" signature
-  is `nll` pinned at **ln(506) = 6.2266**, i.e. still uniform. A healthy image
-  tree is under 6 by epoch 1 and ~4.5 by epoch 3; the genetic tree legitimately
-  sits at 6.22 for 10+ epochs, so do not apply the test to it.
-- **A trunk extracted from a trained ProtoTree is not a usable backbone.**
-  Prototypes trained fresh over it never learn (nll flat at ln(506) for 14
-  epochs). The genuine classifier checkpoints live on the cluster under
-  `~/xt/ripe/saved/backbones/bioscan1m_resnet*`; fetch those instead.
+- **`cluster` → 1.0 within a few epochs is normal, not prototype collapse.** The genetic tree that reached 0.8916 hits 0.9989 by epoch 3; the image tree that reached 0.7072 hits 0.998 by epoch 1. The real "not learning" signature is `nll` pinned at **ln(506) = 6.2266**, i.e. still uniform. A healthy image tree is under 6 by epoch 1 and ~4.5 by epoch 3; the genetic tree legitimately sits at 6.22 for 10+ epochs, so do not apply the test to it.
+- **A trunk extracted from a trained ProtoTree is not a usable backbone.** Prototypes trained fresh over it never learn (nll flat at ln(506) for 14 epochs). The genuine classifier checkpoints live on the cluster under `~/xt/ripe/saved/backbones/bioscan1m_resnet*`; fetch those instead.
 
 ### Training the ALP from scratch does not help (`train_alp_scratch.py`)
 
-The thirteen plateaued runs all *inherit* a trained image ProtoTree and freeze
-it, which is what caps t=0.9 at 0.8515. Training both prototype layers inside
-the ALP removes that bound in principle, so it was worth one end-to-end run:
-both add-on stacks, both prototype layers, the leaves and the modality weights
-fresh, trunks loaded from the classifier checkpoints.
+The thirteen plateaued runs all *inherit* a trained image ProtoTree and freeze it, which is what caps t=0.9 at 0.8515. Training both prototype layers inside the ALP removes that bound in principle, so it was worth one end-to-end run: both add-on stacks, both prototype layers, the leaves and the modality weights fresh, trunks loaded from the classifier checkpoints.
 
 Result, three ways:
 
@@ -875,19 +411,9 @@ Result, three ways:
 | image-tree loss coefficients in phase A | 0.7679 | 13.7% |
 | trunks frozen throughout (the literal "load and freeze") | 0.3626 | 2.5% |
 
-against 0.8053 test for the inherited-and-frozen `alpN_t0.9_balleaf`. Removing
-the ceiling did not help, because what replaces the frozen branch is a *worse*
-image branch -- phase A caps at 0.750-0.755 against the reference tree's
-0.7759. This is the third, fourth and fifth independent test of a trainable
-image side (0.7800 G, 0.7947 L), all below the frozen result.
+against 0.8053 test for the inherited-and-frozen `alpN_t0.9_balleaf`. Removing the ceiling did not help, because what replaces the frozen branch is a *worse* image branch -- phase A caps at 0.750-0.755 against the reference tree's 0.7759. This is the third, fourth and fifth independent test of a trainable image side (0.7800 G, 0.7947 L), all below the frozen result.
 
-**Phase A's loss coefficients do not matter**, which is worth recording because
-the mismatch looked exactly like the learning-rate one that did. Phase A is an
-image ProtoTree but was running the genetic tree's coefficients (variability
-0.1 against 0.414) and weight decay 1e-3 against the image tree's 0. Giving it
-the image tree's own recipe moved phase A 0.7550 -> 0.7504 and the final result
-0.7771 -> 0.7679. The learning rates mattered enormously (0.186 -> 0.75); the
-loss coefficients do not.
+**Phase A's loss coefficients do not matter**, which is worth recording because the mismatch looked exactly like the learning-rate one that did. Phase A is an image ProtoTree but was running the genetic tree's coefficients (variability 0.1 against 0.414) and weight decay 1e-3 against the image tree's 0. Giving it the image tree's own recipe moved phase A 0.7550 → 0.7504 and the final result 0.7771 → 0.7679. The learning rates mattered enormously (0.186 → 0.75); the loss coefficients do not.
 
 **The trunks cannot be frozen, run end to end both ways.**
 
@@ -896,39 +422,15 @@ loss coefficients do not.
 | trunks trained after a 15-epoch warm phase | 0.7771 | 14.4% |
 | **trunks frozen throughout** | **0.3626** | **2.5%** |
 
-Frozen throughout (`freeze_backbones: true`), phase A caps at 0.2086, only
-2.06% of samples keep an all-image path, and the tree ends 85% genetic. Note
-`val_soft` reaches 0.70 while `val_hard` is 0.36 -- the soft mixture still
-classifies but hard routing collapses, because frozen-trunk image nodes make
-bad splits. Projection makes it worse again (0.3236), as prototypes not
-anchored in adapted features have nothing real to project onto.
+Frozen throughout (`freeze_backbones: true`), phase A caps at 0.2086, only 2.06% of samples keep an all-image path, and the tree ends 85% genetic. Note `val_soft` reaches 0.70 while `val_hard` is 0.36 -- the soft mixture still classifies but hard routing collapses, because frozen-trunk image nodes make bad splits. Projection makes it worse again (0.3236), as prototypes not anchored in adapted features have nothing real to project onto.
 
-A prototype layer over a frozen resnet34 caps at val_hard **0.195** and
-plateaus by epoch 6 (0.1816 -> 0.1953 across epochs 6-24, NLL stuck at 3.48).
-Releasing the trunk takes the same run to 0.7491 within thirty epochs. The classifier
-trunk was trained for linear separability through `fc`, not for cosine-
-prototype routing, so ProtoTree's fine-tuning of it is most of where the
-accuracy comes from -- it is not a refinement. Any "freeze the backbone" plan
-for a ProtoTree should be costed against this.
+A prototype layer over a frozen resnet34 caps at val_hard **0.195** and plateaus by epoch 6 (0.1816 → 0.1953 across epochs 6-24, NLL stuck at 3.48). Releasing the trunk takes the same run to 0.7491 within thirty epochs. The classifier trunk was trained for linear separability through `fc`, not for cosine- prototype routing, so ProtoTree's fine-tuning of it is most of where the accuracy comes from -- it is not a refinement. Any "freeze the backbone" plan for a ProtoTree should be costed against this.
 
-Two things the driver needs that `train_alp.py` does not. The threshold has no
-trained image tree to read `acc_l` from, so training is two-phase: pin the
-modality weights to image (sigma(-20) ~ 0 makes the model exactly an image-only
-ProtoTree), train, measure `acc_l`, apply the threshold, then train both
-branches. And each branch needs its own learning rates -- using the genetic
-tree's rates for the image warm phase left it at 0.186 by epoch 14, where the
-image tree's own warm rates (prototype 0.0101, 3x higher) reach 0.0387 by
-epoch 1 against 0.0083.
+Two things the driver needs that `train_alp.py` does not. The threshold has no trained image tree to read `acc_l` from, so training is two-phase: pin the modality weights to image (σ(-20) ~ 0 makes the model exactly an image-only ProtoTree), train, measure `acc_l`, apply the threshold, then train both branches. And each branch needs its own learning rates -- using the genetic tree's rates for the image warm phase left it at 0.186 by epoch 14, where the image tree's own warm rates (prototype 0.0101, 3× higher) reach 0.0387 by epoch 1 against 0.0083.
 
 ### The accuracy / success-rate frontier (`keep_top_leaves`)
 
-Pinning t=0.9 pins the success rate near 17%, and *that* is what produced the
-0.800-0.809 plateau across thirteen configurations -- not a limit of the
-method. Releasing it moves the result immediately. `keep_top_leaves: K` hands
-image only the K best leaves by `acc_l` instead of every leaf clearing a
-threshold, which is necessary because balanced `acc_l` is degenerate (1.0 on a
-pure leaf, under 0.5 on any mixed one) so no threshold selects a subset of the
-pure ones.
+Pinning t=0.9 pins the success rate near 17%, and *that* is what produced the 0.800-0.809 plateau across thirteen configurations -- not a limit of the method. Releasing it moves the result immediately. `keep_top_leaves: K` hands image only the K best leaves by `acc_l` instead of every leaf clearing a threshold, which is necessary because balanced `acc_l` is degenerate (1.0 on a pure leaf, under 0.5 on any mixed one) so no threshold selects a subset of the pure ones.
 
 | configuration | test hard | success | test soft |
 |---|---|---|---|
@@ -940,65 +442,29 @@ pure ones.
 | K=35, 260 epochs | 0.8256 | 7.1% | 0.8508 |
 | K=35, pretrained genetic | 0.7939 | 6.6% | 0.8112 |
 
-for reference: genetic tree alone 0.9029 at 0% success, image tree 0.7777 at
-100%.
+for reference: genetic tree alone 0.9029 at 0% success, image tree 0.7777 at 100%.
 
-**The frontier peaks at K=35 and the lever is exhausted there.** Below 35 you
-give up almost no further success rate (5.5% -> 4.3%) and gain no accuracy;
-K=25 and K=15 both land *under* K=35.
+**The frontier peaks at K=35 and the lever is exhausted there.** Below 35 you give up almost no further success rate (5.5% → 4.3%) and gain no accuracy; K=25 and K=15 both land *under* K=35.
 
-**More epochs do not help, and 0.8437 was partly luck.** K=35 at 260 epochs
-reaches 0.8256 test against 0.8400 for the same configuration at 80, while
-train NLL keeps falling 0.480 -> 0.367. Overfitting, not undertraining, even
-with the genetic branch owning 85-87% of the nodes. Note also that the
-260-epoch run peaked at 0.8332 val against its 80-epoch predecessor's 0.8437
-on identical settings -- run-to-run spread at this operating point is worth
-about a point, so treat 0.84 as the value, not 0.8437.
+**More epochs do not help, and 0.8437 was partly luck.** K=35 at 260 epochs reaches 0.8256 test against 0.8400 for the same configuration at 80, while train NLL keeps falling 0.480 → 0.367. Overfitting, not undertraining, even with the genetic branch owning 85-87% of the nodes. Note also that the 260-epoch run peaked at 0.8332 val against its 80-epoch predecessor's 0.8437 on identical settings -- run-to-run spread at this operating point is worth about a point, so treat 0.84 as the value, not 0.8437.
 
-**Pretrained genetic loses a third time** (0.7939). It has now been tested at
-17%, 5.5% and the balanced-selector operating points; the prototypes stay
-anchored to the splits they made in their own tree no matter how much of the
-fused tree is genetic. Always `random_init: true`.
+**Pretrained genetic loses a third time** (0.7939). It has now been tested at 17%, 5.5% and the balanced-selector operating points; the prototypes stay anchored to the splits they made in their own tree no matter how much of the fused tree is genetic. Always `random_init: true`.
 
-What still bounds this: the fused genetic branch reaches ~0.83 even owning 87%
-of the nodes, against 0.9029 for the same tree standing alone. Closing *that*
-gap is what another point of accuracy would require.
+What still bounds this: the fused genetic branch reaches ~0.83 even owning 87% of the nodes, against 0.9029 for the same tree standing alone. Closing *that* gap is what another point of accuracy would require.
 
 ### Per-sample deferral: a frontier, but not ALP
 
-Deferring *per sample* -- run the image tree, send the least-confident fraction
-to the genetic tree -- gives the smooth frontier the node-level sweep cannot:
-0.7775 / 0.8498 / 0.8895 / 0.9256 / 0.9029 at query rates 0 / 10 / 20 / 50 /
-100%. The peak **exceeds both unimodal models**, because the image tree beats
-genetic on specimens it is confident about.
+Deferring *per sample* -- run the image tree, send the least-confident fraction to the genetic tree -- gives the smooth frontier the node-level sweep cannot: 0.7775 / 0.8498 / 0.8895 / 0.9256 / 0.9029 at query rates 0 / 10 / 20 / 50 / 100%. The peak **exceeds both unimodal models**, because the image tree beats genetic on specimens it is confident about.
 
-Recorded as a negative result for ALP, not a solution: it is a two-model
-cascade, not a multimodal tree, and it abandons the property ALP exists for --
-one tree whose per-node modality you can read off -- since a deferred specimen
-is explained by the genetic tree alone and a kept one by the image tree alone.
-(An earlier version of this note said `base_modality: genetic` superseded it.
-It does not -- that configuration has a 0% success rate, as the section above
-records. Nothing supersedes this; it remains the frontier we have not matched
-inside a single ALP tree.)
+Recorded as a negative result for ALP, not a solution: it is a two-model cascade, not a multimodal tree, and it abandons the property ALP exists for -- one tree whose per-node modality you can read off -- since a deferred specimen is explained by the genetic tree alone and a kept one by the image tree alone. (An earlier version of this note said `base_modality: genetic` superseded it. It does not -- that configuration has a 0% success rate, as the section above records. Nothing supersedes this; it remains the frontier we have not matched inside a single ALP tree.)
 
-A learned gate does **not** beat plain `maxprob` here: logistic regression and
-gradient boosting over routing margins, per-leaf historical accuracy, entropy
-and margin all matched it and were worse at 50%. The oracle reaches 0.9687 at a
-20% query rate, so ~7.8 points sit in the deferral decision, but the image
-tree's errors are confidently wrong and nothing in its internal state separates
-them.
+A learned gate does **not** beat plain `maxprob` here: logistic regression and gradient boosting over routing margins, per-leaf historical accuracy, entropy and margin all matched it and were worse at 50%. The oracle reaches 0.9687 at a 20% query rate, so ~7.8 points sit in the deferral decision, but the image tree's errors are confidently wrong and nothing in its internal state separates them.
 
 ## CAL (Conformal Abstention Learning)
 
-`train_cal.py` + `src/model/cal.py`. Ensembles an image and a genetic
-*ProtoPNet* by a class-wise weighted average of logits, and uses split
-conformal prediction on a learned genetic-logit predictor to decide per sample
-whether genetics could change the image model's answer. If it could not, the
-model abstains and the sample counts as a success.
+`train_cal.py` + `src/model/cal.py`. Ensembles an image and a genetic *ProtoPNet* by a class-wise weighted average of logits, and uses split conformal prediction on a learned genetic-logit predictor to decide per sample whether genetics could change the image model's answer. If it could not, the model abstains and the sample counts as a success.
 
-**`sigma(m)` weights IMAGE here**, the opposite of ALP, and `m` is per *class*
-rather than per tree node. The paper uses both conventions in its two sections;
-flipping signs between them is required, not optional.
+**`σ(m)` weights IMAGE here**, the opposite of ALP, and `m` is per *class* rather than per tree node. The paper uses both conventions in its two sections; flipping signs between them is required, not optional.
 
 ### Results on bioscan1m (test balanced accuracy)
 
@@ -1009,46 +475,25 @@ flipping signs between them is required, not optional.
 | 0 (modality 0 too) | 0.8501 | 99.8% | 0.9464 |
 | CE only (margin 0, modality 0) | ~0.92 | 0.0% | - |
 
-Inputs, both trained for this: image ProtoPNet resnet50 **0.8597** val, genetic
-ProtoPNet geneticcnn **0.9620** val. Both beat their ProtoTree counterparts
-(0.7777, 0.8958), so CAL starts from a stronger base than ALP -- and CAL at
-0.8523/100% dominates ALP's best of 0.8442 at ~5% success.
+Inputs, both trained for this: image ProtoPNet resnet50 **0.8597** val, genetic ProtoPNet geneticcnn **0.9620** val. Both beat their ProtoTree counterparts (0.7777, 0.8958), so CAL starts from a stronger base than ALP -- and CAL at 0.8523/100% dominates ALP's best of 0.8442 at ~5% success.
 
-**Conformal coverage is correct**: 0.9908 / 0.9469 / 0.8955 / 0.7948 against
-nominal 0.99 / 0.95 / 0.90 / 0.80, so the guarantee the abstention rests on
-holds even though the per-logit intervals are uncorrected for multiple testing,
-exactly as the paper predicts.
+**Conformal coverage is correct**: 0.9908 / 0.9469 / 0.8955 / 0.7948 against nominal 0.99 / 0.95 / 0.90 / 0.80, so the guarantee the abstention rests on holds even though the per-logit intervals are uncorrected for multiple testing, exactly as the paper predicts.
 
-**CAL collapses to image-only, and `l_margin` is why -- not `l_modality`.**
-The obvious suspect is the modality term, which explicitly pushes sigma(m) up.
-It is not: with lambda_1 = 0, sigma(m) still runs 0.51 -> 0.97. Maximising the
-worst-case margin *is* achieved by sending sigma(m) -> 1, because that zeroes
-the genetic weight (1 - sigma) and the perturbation with it. The margin loss
-and the abstention objective are the same quantity, so the method's own
-training signal drives it to the trivial solution where the fused model is the
-image model. Turning both off leaves CE, which prefers genetics (the stronger
-branch) and gives ~0.92 at 0% success. The frontier is traced by lambda_2.
+**CAL collapses to image-only, and `ℓ_margin` is why -- not `ℓ_modality`.** The obvious suspect is the modality term, which explicitly pushes σ(m) up. It is not: with λ₁ = 0, σ(m) still runs 0.51 → 0.97. Maximising the worst-case margin *is* achieved by sending σ(m) → 1, because that zeroes the genetic weight (1 - σ) and the perturbation with it. The margin loss and the abstention objective are the same quantity, so the method's own training signal drives it to the trivial solution where the fused model is the image model. Turning both off leaves CE, which prefers genetics (the stronger branch) and gives ~0.92 at 0% success. The frontier is traced by λ₂.
 
 ### The multimodal ProtoPNet frontier that actually works: confidence deferral
 
-CAL asks whether the image model can *bound what the genetic model would say*.
-That is unanswerable here, so it has no dial. Asking instead whether the image
-model is confident *on this sample* is answerable from image features alone,
-and gives a smooth frontier that dominates CAL by ~8 points in the middle.
+CAL asks whether the image model can *bound what the genetic model would say*. That is unanswerable here, so it has no dial. Asking instead whether the image model is confident *on this sample* is answerable from image features alone, and gives a smooth frontier that dominates CAL by ~8 points in the middle.
 
-Success rate = fraction of specimens classified without querying the barcode.
-Deferred samples are answered by the **fused** ensemble at sigma=0.35, which
-beats answering with the genetic model alone at every point.
+Success rate = fraction of specimens classified without querying the barcode. Deferred samples are answered by the **fused** ensemble at σ=0.35, which beats answering with the genetic model alone at every point.
 
 | success | 100% | 95% | 90% | 85% | 80% | 70% | 50% | 0% |
 |---|---|---|---|---|---|---|---|---|
-| **deferral (maxprob -> fused)** | 0.8513 | 0.8880 | 0.9132 | **0.9357** | 0.9506 | 0.9686 | 0.9765 | **0.9815** |
+| **deferral (maxprob → fused)** | 0.8513 | 0.8880 | 0.9132 | **0.9357** | 0.9506 | 0.9686 | 0.9765 | **0.9815** |
 | CAL, best available | 0.8513 | - | - | 0.8588 | - | - | - | 0.9815 |
 | oracle (defer exactly image's errors) | 0.8513 | 0.9060 | 0.9579 | 0.9862 | 0.9856 | 0.9854 | 0.9848 | 0.9815 |
 
-Reference points (test): image ProtoPNet 0.8513, genetic ProtoPNet 0.9648,
-**fused sigma=0.35 0.9815** -- the ensemble beats both unimodal models, and
-everything ALP produced (best 0.8442).
+Reference points (test): image ProtoPNet 0.8513, genetic ProtoPNet 0.9648, **fused σ=0.35 0.9815** -- the ensemble beats both unimodal models, and everything ALP produced (best 0.8442).
 
 **Deferral rules, all measured at ~85% success:**
 
@@ -1062,172 +507,93 @@ everything ALP produced (best 0.8442).
 | MLP gate, 2530 prototype activations | 0.9207 | **worse** than maxprob |
 | oracle | 0.9862 | |
 
-**Conformal set-size deferral is the one to use.** Split-conformal on the image
-model alone (LAC score), defer when the prediction set at level alpha is not a
-singleton. alpha is the dial, coverage is nominal (0.9495 / 0.8991 / 0.7957
-against 0.95 / 0.90 / 0.80), and it edges out maxprob. This is the question CAL
-should have asked.
+**Conformal set-size deferral is the one to use.** Split-conformal on the image model alone (LAC score), defer when the prediction set at level α is not a singleton. α is the dial, coverage is nominal (0.9495 / 0.8991 / 0.7957 against 0.95 / 0.90 / 0.80), and it edges out maxprob. This is the question CAL should have asked.
 
-**The oracle gap is irreducible from image features.** Seven hand-picked
-confidence statistics and a 64-unit MLP over the full 2530-dim prototype
-activation vector both fail to beat plain maxprob -- the MLP is 1.5 points
-worse. The image model's errors are confidently wrong and nothing in its
-internal state separates them, which reproduces the same finding from the
-ProtoTree deferral work.
+**The oracle gap is irreducible from image features.** Seven hand-picked confidence statistics and a 64-unit MLP over the full 2530-dim prototype activation vector both fail to beat plain maxprob -- the MLP is 1.5 points worse. The image model's errors are confidently wrong and nothing in its internal state separates them, which reproduces the same finding from the ProtoTree deferral work.
 
-Caveat, the same one that applies to per-sample deferral for ALP: this is a
-two-model cascade, not one multimodal model whose per-node modality you can
-read off. If interpretability of the modality choice is the point, CAL and ALP
-are the architectures; if the accuracy/cost frontier is the point, this
-dominates both by a wide margin.
+Caveat, the same one that applies to per-sample deferral for ALP: this is a two-model cascade, not one multimodal model whose per-node modality you can read off. If interpretability of the modality choice is the point, CAL and ALP are the architectures; if the accuracy/cost frontier is the point, this dominates both by a wide margin.
+
+### Which trunk to build the deferral frontier on (eight sweeps, 2026-12-21)
+
+Both deferral frontiers sit on top of an *image* model, so its quality is the binding input. Eight 72 h sweeps -- ProtoPNet and ProtoTree over resnet34, resnet50, densenet161 and vgg16_bn on bioscan1m -- measured how much that input can be improved by changing the trunk. Best val, with trial counts:
+
+| trunk | ProtoPNet | trials | ProtoTree | trials |
+|---|---|---|---|---|
+| **densenet161** | **0.8596** | 15 | 0.7659 | 6 |
+| resnet50 | 0.8565 | 36 | 0.7567 | 13 |
+| resnet34 | 0.8379 | 38 | **0.7689** | 16 |
+| vgg16_bn | 0.7971 | 14 | 0.5081 | 7 |
+
+**Changing the trunk buys nothing.** densenet161's 0.8596 ProtoPNet ties the 0.8597 resnet50 model the CAL and deferral work already used, so the best trunk of three families reproduces the number we had. The ProtoTrees top out at 0.7689, against the 0.7769 the resnet sweeps had already reached -- eight backbones now agree with the five in **Every way of improving the image ProtoTree**: the ProtoTree recipe, not the trunk, is the limit.
+
+**vgg16_bn is genuinely the weak trunk, in both models.** 0.5081 looks like a guillotined sweep and is not: six of `pt_v16`'s seven trials completed all 76 epochs, and the 0.7971 in the ProtoPNet column is the worst of the four there as well. Two independent models agree, so this is the trunk, not the budget. (An earlier version of this note called the 0.5081 a budget artifact, on the strength of a `--trialtime` risk flagged at launch. Counting the epoch directories refuted it.)
+
+One caveat does stand: trial counts differ by 2.5×, so densenet161's win over resnet50 in the ProtoPNet column is 15 trials against 36 and is not a meaningful gap.
 
 ### The same deferral frontier for ProtoTree -- and the signal it needs
 
-Confidence deferral works for ProtoTrees too, but **only with a per-sample
-confidence signal**, and getting that right is the whole exercise.
+Confidence deferral works for ProtoTrees too, but **only with a per-sample confidence signal**, and getting that right is the whole exercise.
 
 | success | 100% | 95% | 90% | 85% | 80% | 70% | 50% | 0% |
 |---|---|---|---|---|---|---|---|---|
-| **soft maxprob -> genetic** | 0.7777 | 0.8187 | 0.8494 | 0.8711 | 0.8894 | 0.9121 | **0.9256** | 0.9035 |
+| **soft maxprob → genetic** | 0.7777 | 0.8187 | 0.8494 | 0.8711 | 0.8894 | 0.9121 | **0.9256** | 0.9035 |
 | leaf maxprob (hard-routed) | 0.7777 | 0.7843 | 0.7899 | 0.7985 | 0.8048 | 0.8142 | 0.8376 | 0.9035 |
 | oracle | 0.7777 | 0.8284 | 0.8756 | 0.9221 | 0.9688 | 0.9620 | 0.9452 | 0.9035 |
 
-The curve **peaks at 0.9256 at 50% success, above both unimodal models**
-(image 0.7777, genetic 0.9035) -- the image tree is better than genetic on the
-specimens it is confident about. This reproduces the earlier per-sample
-deferral numbers recorded further down.
+The curve **peaks at 0.9256 at 50% success, above both unimodal models** (image 0.7777, genetic 0.9035) -- the image tree is better than genetic on the specimens it is confident about. This reproduces the earlier per-sample deferral numbers recorded further down.
 
-**The confidence must come from soft routing, not the reached leaf.** A
-hard-routed ProtoTree answers from one leaf's distribution, and those
-distributions are nearly one-hot: across 11,651 test samples the leaf maxprob
-takes only **8 distinct values**. Every sample landing in a given leaf is
-therefore indistinguishable, maxprob and margin rank identically, and the
-frontier is almost flat (0.8376 at 50% success against 0.9256). The soft output
--- the path-probability-weighted mixture the tree is *not* scored on -- takes
-11,607 distinct values and is what makes deferral work. Use soft routing for
-the decision, hard routing for the prediction.
+**The confidence must come from soft routing, not the reached leaf.** A hard-routed ProtoTree answers from one leaf's distribution, and those distributions are nearly one-hot: across 11,651 test samples the leaf maxprob takes only **8 distinct values**. Every sample landing in a given leaf is therefore indistinguishable, maxprob and margin rank identically, and the frontier is almost flat (0.8376 at 50% success against 0.9256). The soft output -- the path-probability-weighted mixture the tree is *not* scored on -- takes 11,607 distinct values and is what makes deferral work. Use soft routing for the decision, hard routing for the prediction.
 
-Path certainty (the product of the winning branch probability along the path)
-is a genuine per-sample signal but a much weaker one: 0.8698 at 50% success.
+Path certainty (the product of the winning branch probability along the path) is a genuine per-sample signal but a much weaker one: 0.8698 at 50% success.
 
-**No ensemble gain, unlike ProtoPNet.** Sweeping the leaf-distribution mixture
-on val picks sigma = 0.0, i.e. pure genetic -- the image tree adds nothing to
-the genetic tree's answer, so "defer to fused" and "defer to genetic" are the
-same curve. For ProtoPNet the ensemble at sigma=0.35 reached 0.9815, well above
-either branch. That difference, not the deferral rule, is why the ProtoPNet
-frontier is ~6 points higher everywhere.
+**No ensemble gain, unlike ProtoPNet.** Sweeping the leaf-distribution mixture on val picks σ = 0.0, i.e. pure genetic -- the image tree adds nothing to the genetic tree's answer, so "defer to fused" and "defer to genetic" are the same curve. For ProtoPNet the ensemble at σ=0.35 reached 0.9815, well above either branch. That difference, not the deferral rule, is why the ProtoPNet frontier is ~6 points higher everywhere.
 
-### Why the CAL frontier is not smooth: delta, not the loss coefficients
+### Why the CAL frontier is not smooth: δ, not the loss coefficients
 
-A 49-trial Bayes sweep produced two clusters, not a curve -- 135 of 196
-(trial, alpha) points at the extremes, 8 in the 5-40% success band. Three
-things were wrong, and the third is the real one.
+A 49-trial Bayes sweep produced two clusters, not a curve -- 135 of 196 (trial, α) points at the extremes, 8 in the 5-40% success band. Three things were wrong, and the third is the real one.
 
-**The sweep optimised the wrong knob.** `loss.margin` was swept as "the
-frontier knob". It is not: sigma(m) does not determine the success rate (at
-sigma 0.50-0.70, success ranges 0.0-94.9%), and alpha cannot trade accuracy
-for abstention either -- at sigma 0.35, success is **0% at every alpha from
-0.001 to 0.5**.
+**The sweep optimised the wrong knob.** `loss.margin` was swept as "the frontier knob". It is not: σ(m) does not determine the success rate (at σ 0.50-0.70, success ranges 0.0-94.9%), and α cannot trade accuracy for abstention either -- at σ 0.35, success is **0% at every α from 0.001 to 0.5**.
 
-**Training destroys the ensemble.** The *untrained* fusion is far better than
-anything the sweep found:
+**Training destroys the ensemble.** The *untrained* fusion is far better than anything the sweep found:
 
-| sigma (weights image) | 0.20 | **0.35** | 0.50 | 0.70 | 0.90 | 1.00 |
+| σ (weights image) | 0.20 | **0.35** | 0.50 | 0.70 | 0.90 | 1.00 |
 |---|---|---|---|---|---|---|
 | fused accuracy | 0.9782 | **0.9815** | 0.9782 | 0.9260 | 0.8687 | 0.8513 |
 
-sigma=0 reproduces the genetic ProtoPNet exactly (0.9620) and sigma=1 the image
-one (0.8597), so the fusion arithmetic is right -- and the midpoint beats both.
-The sweep's best was 0.8957, because training drives sigma to 0.7-1.0 past the
-optimum. Note the logit scales differ sharply (image [-80, 79] std 4.3,
-genetic [-263, -130] std 15.4), so sigma = 0.5 is already genetic-dominated.
+σ=0 reproduces the genetic ProtoPNet exactly (0.9620) and σ=1 the image one (0.8597), so the fusion arithmetic is right -- and the midpoint beats both. The sweep's best was 0.8957, because training drives σ to 0.7-1.0 past the optimum. Note the logit scales differ sharply (image [-80, 79] std 4.3, genetic [-263, -130] std 15.4), so σ = 0.5 is already genetic-dominated.
 
-**The real blocker is the conformal radius.** Abstention needs the fused top-2
-margin to exceed the worst-case perturbation `(1 - sigma) * delta`. Measured
-delta at alpha=0.05 is **49.8**, because h_hat plateaus at rmse ~19 against a
-genetic-logit std of 15.4 -- it barely beats predicting the mean. So nothing
-abstains until `(1 - sigma) <= 0.05`, which is why all 44 grid points with any
-abstention sit in sigma 0.95-1.00, and why the Pareto front jumps straight
-from 0.9815 at 0% success to 0.8588 at 85.7%.
+**The real blocker is the conformal radius.** Abstention needs the fused top-2 margin to exceed the worst-case perturbation `(1 − σ)·δ`. Measured δ at α=0.05 is **49.8**, because h_hat plateaus at rmse ~19 against a genetic-logit std of 15.4 -- it barely beats predicting the mean. So nothing abstains until `(1 − σ) ≤ 0.05`, which is why all 44 grid points with any abstention sit in σ 0.95-1.00, and why the Pareto front jumps straight from 0.9815 at 0% success to 0.8588 at 85.7%.
 
-Scaling delta down simulates a better h_hat and shows exactly what is needed:
+Scaling δ down simulates a better h_hat and shows exactly what is needed:
 
-| effective delta | sigma=0.35 | sigma=0.50 | sigma=0.70 |
+| effective δ | σ=0.35 | σ=0.50 | σ=0.70 |
 |---|---|---|---|
 | 49.8 (measured) | 0% | 0% | 0% |
 | 5.0 | 0% | 0% | **0.9242 @ 80.0%** |
 | 1.5 | **0.9618 @ 41.5%** | **0.9242 @ 87.2%** | 0.8893 @ 93.6% |
 
-**delta must fall ~10x, to about 5, before a useful frontier exists**, and
-~33x for a smooth one. That means h_hat rmse ~2 against a logit std of 15.4,
-i.e. predicting the genetic model's output from image features with R^2 ~ 0.98
--- which is close to saying the genetic data is redundant. On this dataset it
-is not, so **CAL's abstention test is too conservative to trade off smoothly
-here**. The architecture is fine; the predictor is the bottleneck.
+**δ must fall ~10×, to about 5, before a useful frontier exists**, and ~33× for a smooth one. That means h_hat rmse ~2 against a logit std of 15.4, i.e. predicting the genetic model's output from image features with R^2 ~ 0.98 -- which is close to saying the genetic data is redundant. On this dataset it is not, so **CAL's abstention test is too conservative to trade off smoothly here**. The architecture is fine; the predictor is the bottleneck.
 
-**The activation route does not rescue it either -- tested.** The reference's
-other mode predicts the genetic *prototype activations*, which are cosine
-similarities in [0, 1], so the interval can be clamped and the induced logit
-bound is tight by construction. Implemented
-(`ConformalAbstention.activation_bounds_to_logit_margins`, the reference's
-`v_star_all_with_logits` written out) and measured: activation h_hat reaches
-rmse 0.189, giving delta_act 0.24-0.56 on a target that lives in [0, 1]. The
-interval covers most of the range, so the clamp buys nothing, and the result
-is identical -- **0% success at every sigma < 1.0 and every alpha in
-{0.01, 0.05, 0.1, 0.2}**.
+**The activation route does not rescue it either -- tested.** The reference's other mode predicts the genetic *prototype activations*, which are cosine similarities in [0, 1], so the interval can be clamped and the induced logit bound is tight by construction. Implemented (`ConformalAbstention.activation_bounds_to_logit_margins`, the reference's `v_star_all_with_logits` written out) and measured: activation h_hat reaches rmse 0.189, giving delta_act 0.24-0.56 on a target that lives in [0, 1]. The interval covers most of the range, so the clamp buys nothing, and the result is identical -- **0% success at every σ < 1.0 and every α in {0.01, 0.05, 0.1, 0.2}**.
 
-So both parameterisations fail the same way, for the same reason: the genetic
-model's output is not predictable from image features (logits rmse 19 against
-std 15.4; activations rmse 0.19 on [0, 1]). The conformal bound is therefore
-vacuous and the only abstention available is the degenerate one, sigma -> 1,
-which discards genetics and returns the image model.
+So both parameterisations fail the same way, for the same reason: the genetic model's output is not predictable from image features (logits rmse 19 against std 15.4; activations rmse 0.19 on [0, 1]). The conformal bound is therefore vacuous and the only abstention available is the degenerate one, σ → 1, which discards genetics and returns the image model.
 
-**Conclusion: CAL cannot produce a smooth accuracy/success frontier on this
-dataset.** Not a bug in the implementation -- the fusion is exact at both
-endpoints, coverage is nominal at every alpha, and the same result appears in
-two independent parameterisations. It is a property of the data: CAL's
-abstention test asks whether the image model can *bound what the genetic model
-would say*, and here it cannot. The useful operating points are the two
-endpoints -- 0.9815 fused at 0% success (sigma 0.35), or 0.8513 at 100%
-(sigma 1.0) -- with nothing in between.
+**Conclusion: CAL cannot produce a smooth accuracy/success frontier on this dataset.** Not a bug in the implementation -- the fusion is exact at both endpoints, coverage is nominal at every α, and the same result appears in two independent parameterisations. It is a property of the data: CAL's abstention test asks whether the image model can *bound what the genetic model would say*, and here it cannot. The useful operating points are the two endpoints -- 0.9815 fused at 0% success (σ 0.35), or 0.8513 at 100% (σ 1.0) -- with nothing in between.
 
 ### Two deviations from protopnext-image-genetic's `cal/`
 
-- It copies `h^(I)`'s weights into the genetic-logit predictor as the paper
-  specifies, then **immediately overwrites them with `kaiming_uniform_`** --
-  the copy is dead code and the init is random. We follow the paper.
-- It calibrates once, but `h_hat` trains throughout, so the radius describes a
-  predictor that no longer exists. We recalibrate every epoch, and calibrate on
-  val while reporting coverage on test so the coverage check is honest rather
-  than a restatement of the quantile.
+- It copies `h^(I)`'s weights into the genetic-logit predictor as the paper specifies, then **immediately overwrites them with `kaiming_uniform_`** -- the copy is dead code and the init is random. We follow the paper.
+- It calibrates once, but `h_hat` trains throughout, so the radius describes a predictor that no longer exists. We recalibrate every epoch, and calibrate on val while reporting coverage on test so the coverage check is honest rather than a restatement of the quantile.
 
 ### Harness gotchas found while setting this up
 
-- **`Logger` reads top-level `cfg["log"]`, not `cfg["run"]["log"]`.** Anything
-  set under `run.log` is silently ignored. This cost three retrains:
-  `checkpoint.every` of 5 and then 1 both still wrote only epochs 0 and 50,
-  because the top-level block said 50. `log.abandon` lives in the same place,
-  so a config setting it under `run.log` has **no abandon gate at all**.
-- **ProtoPNet needs `conv_info()`**, which `GeneticCNN2D` lacked (ProtoTree
-  only needs `out_channels`). Added, along with `num_layers()`.
-- **Prototype visualisation crashes on DNA**: `_displayable` denormalises with
-  3-channel ImageNet statistics against a (4, 1, L) tensor. Set
-  `push_visualize_every: 0` -- a barcode prototype is a sequence motif, not a
-  patch.
-- **`cfg["augmentation"]` is required even in dna mode.** `_bioscan` builds the
-  image transform pipeline unconditionally; removing the block raises KeyError.
-- **ProtoPNet accuracy arrives in the last-only phase.** The genetic model went
-  0.4522 at epoch 50 to 0.9620 at 95, so a coarse checkpoint interval loses the
-  model entirely.
-- **The cluster's oh-my-zsh now prompts to update at login** and swallows the
-  `srun` typed behind it. The allocation still succeeded, so the pane looked
-  idle while actually sitting on the compute node -- `squeue -u mb625` is the
-  check, not the pane.
+- **`Logger` reads top-level `cfg["log"]`, not `cfg["run"]["log"]`.** Anything set under `run.log` is silently ignored. This cost three retrains: `checkpoint.every` of 5 and then 1 both still wrote only epochs 0 and 50, because the top-level block said 50. `log.abandon` lives in the same place, so a config setting it under `run.log` has **no abandon gate at all**.
+- **ProtoPNet needs `conv_info()`**, which `GeneticCNN2D` lacked (ProtoTree only needs `out_channels`). Added, along with `num_layers()`.
+- **Prototype visualisation crashes on DNA**: `_displayable` denormalises with 3-channel ImageNet statistics against a (4, 1, L) tensor. Set `push_visualize_every: 0` -- a barcode prototype is a sequence motif, not a patch.
+- **`cfg["augmentation"]` is required even in dna mode.** `_bioscan` builds the image transform pipeline unconditionally; removing the block raises KeyError.
+- **ProtoPNet accuracy arrives in the last-only phase.** The genetic model went 0.4522 at epoch 50 to 0.9620 at 95, so a coarse checkpoint interval loses the model entirely.
+- **The cluster's oh-my-zsh now prompts to update at login** and swallows the `srun` typed behind it. The allocation still succeeded, so the pane looked idle while actually sitting on the compute node -- `squeue -u mb625` is the check, not the pane.
 
 ## Resuming
 
-`python main.py --cfg saved/<name>/cfg.yml --resume`. `Config._prepare_cfg_from_checkpoint`
-picks the newest epoch dir holding `model.pt` *and* every optimizer file the
-run's shape needs — one `optimizer.pt` for single-phase, three named files for
-ProtoPNet/ProtoTree — and raises if no epoch qualifies. It requires both
-`log.checkpoint.model` and `log.checkpoint.optimizer` to have been true.
+`python main.py --cfg saved/<name>/cfg.yml --resume`. `Config._prepare_cfg_from_checkpoint` picks the newest epoch dir holding `model.pt` *and* every optimizer file the run's shape needs — one `optimizer.pt` for single-phase, three named files for ProtoPNet/ProtoTree — and raises if no epoch qualifies. It requires both `log.checkpoint.model` and `log.checkpoint.optimizer` to have been true.
