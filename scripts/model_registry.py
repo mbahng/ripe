@@ -59,7 +59,7 @@ def scan_run(run: Path) -> dict | None:
   key = metric_for(name)
   dataset = ((cfg.get("run") or {}).get("dataset") or {})
 
-  best_val, best_epoch, test, test_epoch, n = None, None, None, None, 0
+  peak_val, peak_epoch, test, test_epoch, final_val, n = None, None, None, None, None, 0
   for ed in epoch_dirs(run):
     mp = Path(ed) / "metrics.json"
     if not mp.is_file():
@@ -70,20 +70,91 @@ def scan_run(run: Path) -> dict | None:
       continue  # a trial killed mid-write leaves a truncated file
     n += 1
     v = (m.get("val") or {}).get(key)
-    if isinstance(v, (int, float)) and (best_val is None or v > best_val):
-      best_val, best_epoch = v, os.path.basename(ed)
+    if isinstance(v, (int, float)) and (peak_val is None or v > peak_val):
+      peak_val, peak_epoch = v, os.path.basename(ed)
     t = (m.get("test") or {}).get(key)
     if isinstance(t, (int, float)):
+      # The trainer evaluates on test once, at the end. Keep the val of that
+      # same epoch: pairing a peak val with a final test invents a val/test gap.
       test, test_epoch = t, os.path.basename(ed)
-  if best_val is None:
+      if isinstance(v, (int, float)):
+        final_val = v
+  if peak_val is None:
     return None
   return {"path": str(run), "model": name, "metric": key,
           "backbone": model.get("backbone", ""),
           "dataset": dataset.get("name", ""),
           "modality": dataset.get("modality", "image"),
           "depth": model.get("depth"), "epochs": n,
-          "best_val": best_val, "best_val_epoch": best_epoch,
+          "val": final_val if final_val is not None else peak_val,
+          "peak_val": peak_val, "peak_val_epoch": peak_epoch,
           "test": test, "test_epoch": test_epoch}
+
+
+def scan_final(run: Path) -> dict | None:
+  """ALP and CAL do not go through Trainer/Logger, so they have no epoch dirs.
+
+  Both write a final.json instead, and they disagree about its shape: ALP stores
+  {"val": ..., "test": ...} keyed by the hard metric, while CAL stores an
+  {"alpha_sweep": {alpha: entry}} whose entries carry the *deployed* accuracy --
+  the image answer where it abstains, the fused answer elsewhere, which is the
+  only one of CAL's three accuracies that describes the deployed system.
+  """
+  fp = run / "final.json"
+  if not fp.is_file():
+    return None
+  try:
+    f = json.loads(fp.read_text())
+  except (OSError, json.JSONDecodeError):
+    return None
+
+  base = {"path": str(run), "backbone": "", "dataset": "bioscan1m",
+          "modality": "image+gen", "depth": None, "epochs": None,
+          "peak_val_epoch": "final", "test_epoch": "final"}
+
+  if "alpha_sweep" in f:
+    # Report the operating point with the best deployed accuracy.
+    best = None
+    for alpha, e in (f["alpha_sweep"] or {}).items():
+      if not isinstance(e, dict):
+        continue
+      acc = e.get("deployed_balanced_accuracy")
+      if isinstance(acc, (int, float)) and (best is None or acc > best[1]):
+        best = (alpha, acc, e)
+    if best is None:
+      return None
+    alpha, acc, e = best
+    return {**base, "model": "cal", "metric": "deployed_balanced_accuracy",
+            "val": None, "peak_val": None, "test": acc, "success_rate": e.get("success_rate"),
+            "note": f"alpha={alpha}, coverage={e.get('coverage')}"}
+
+  val, test = f.get("val") or {}, f.get("test") or {}
+  key = HARD if HARD in val else PLAIN
+  if key not in val:
+    return None
+  # final.json holds the FINAL epoch. The best val epoch and the success rate
+  # are only in history.json, which is why CLAUDE.md's 0.8077 for
+  # alpN_t0.9_balleaf did not match final.json's 0.8054.
+  peak_val, success = val[key], None
+  hp = run / "history.json"
+  if hp.is_file():
+    try:
+      hist = json.loads(hp.read_text())
+    except (OSError, json.JSONDecodeError):
+      hist = []
+    vals = [e.get(HARD) for e in hist if isinstance(e, dict)
+            and isinstance(e.get(HARD), (int, float))]
+    if vals:
+      peak_val = max(peak_val, max(vals))
+    srs = [e.get("success_rate") for e in hist if isinstance(e, dict)
+           and isinstance(e.get("success_rate"), (int, float))]
+    if srs:
+      success = srs[-1]            # the rate at the end, matching the test row
+  return {**base, "model": "alp", "metric": key,
+          "val": val[key], "peak_val": peak_val, "test": test.get(key),
+          "success_rate": success,
+          "note": (f"genetic_nodes={f['genetic_node_fraction']:.3f}"
+                   if isinstance(f.get("genetic_node_fraction"), float) else "")}
 
 
 def walk(root: Path):
@@ -92,7 +163,7 @@ def walk(root: Path):
     if not entry.is_dir() or entry.name == "backbones":
       continue
     p = Path(entry.path)
-    if (r := scan_run(p)):
+    if (r := scan_run(p)) or (r := scan_final(p)):
       yield r
     if entry.name.startswith("sweep-"):
       for trial in sorted(os.scandir(p), key=lambda e: e.name):
@@ -114,18 +185,25 @@ def main() -> int:
     print(f"not a directory: {args.root}", file=sys.stderr)
     return 2
 
-  rows = [r for r in walk(args.root) if r["best_val"] >= args.min_val]
-  rows.sort(key=lambda r: (-r["best_val"],))
+  def rank(r):
+    return r.get("test") or r.get("val") or r.get("peak_val") or 0.0
+  rows = [r for r in walk(args.root) if rank(r) >= args.min_val]
+  rows.sort(key=lambda r: -rank(r))
   if args.json:
     args.json.write_text(json.dumps(rows, indent=1) + "\n")
 
-  print(f"{'model':<10} {'backbone':<13} {'mod':<5} {'val':>7} {'test':>7} "
-        f"{'ep':>4}  path")
+  fmt = lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else "-"
+  print(f"{'model':<10} {'backbone':<13} {'mod':<9} {'val':>7} {'test':>7} "
+        f"{'peak':>7} {'succ':>6}  path")
   for r in rows:
-    test = f"{r['test']:.4f}" if r["test"] is not None else "-"
-    print(f"{r['model']:<10} {r['backbone']:<13} {r['modality'][:5]:<5} "
-          f"{r['best_val']:.4f} {test:>7} {r['epochs']:>4}  {r['path']}")
-  print(f"\n{len(rows)} runs with a val score "
+    sr = r.get("success_rate")
+    succ = f"{sr * 100:.1f}%" if isinstance(sr, (int, float)) else "-"
+    print(f"{r['model']:<10} {r['backbone']:<13} {r['modality'][:9]:<9} "
+          f"{fmt(r.get('val')):>7} {fmt(r.get('test')):>7} "
+          f"{fmt(r.get('peak_val')):>7} {succ:>6}  {r['path']}")
+  print("\nval and test are the SAME epoch (the trainer tests once, at the end); "
+        "peak is the best val epoch.")
+  print(f"{len(rows)} runs "
         f"(prototree in {HARD}, others in {PLAIN})")
   return 0
 
