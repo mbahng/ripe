@@ -85,6 +85,11 @@ def scan_run(run: Path) -> dict | None:
           "backbone": model.get("backbone", ""),
           "dataset": dataset.get("name", ""),
           "modality": dataset.get("modality", "image"),
+          # Without this the table silently compares class counts. rank and
+          # min_samples change how many species survive, so a min_samples=400
+          # resnet18 scoring 0.9677 is not the 506-species 0.8258 model.
+          "num_classes": model.get("num_classes"),
+          "min_samples": dataset.get("min_samples"),
           "depth": model.get("depth"), "epochs": n,
           "val": final_val if final_val is not None else peak_val,
           "peak_val": peak_val, "peak_val_epoch": peak_epoch,
@@ -110,6 +115,7 @@ def scan_final(run: Path) -> dict | None:
 
   base = {"path": str(run), "backbone": "", "dataset": "bioscan1m",
           "modality": "image+gen", "depth": None, "epochs": None,
+          "num_classes": 506, "min_samples": 27,
           "peak_val_epoch": "final", "test_epoch": "final"}
 
   if "alpha_sweep" in f:
@@ -178,7 +184,9 @@ def main() -> int:
       description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("--root", type=Path, default=Path("saved"))
   ap.add_argument("--min-val", type=float, default=0.0,
-                  help="skip runs below this best val (default 0: report all)")
+                  help="skip runs below this score (default 0: report all)")
+  ap.add_argument("--classes", type=int,
+                  help="only runs at this num_classes, so scores are comparable")
   ap.add_argument("--json", type=Path, help="also write the full records here")
   args = ap.parse_args()
   if not args.root.is_dir():
@@ -187,18 +195,20 @@ def main() -> int:
 
   def rank(r):
     return r.get("test") or r.get("val") or r.get("peak_val") or 0.0
-  rows = [r for r in walk(args.root) if rank(r) >= args.min_val]
+  rows = [r for r in walk(args.root) if rank(r) >= args.min_val
+          and (args.classes is None or r.get("num_classes") == args.classes)]
   rows.sort(key=lambda r: -rank(r))
   if args.json:
     args.json.write_text(json.dumps(rows, indent=1) + "\n")
 
   fmt = lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else "-"
-  print(f"{'model':<10} {'backbone':<13} {'mod':<9} {'val':>7} {'test':>7} "
-        f"{'peak':>7} {'succ':>6}  path")
+  print(f"{'model':<10} {'backbone':<13} {'mod':<9} {'cls':>4} {'val':>7} "
+        f"{'test':>7} {'peak':>7} {'succ':>6}  path")
   for r in rows:
     sr = r.get("success_rate")
     succ = f"{sr * 100:.1f}%" if isinstance(sr, (int, float)) else "-"
     print(f"{r['model']:<10} {r['backbone']:<13} {r['modality'][:9]:<9} "
+          f"{str(r.get('num_classes') or '?'):>4} "
           f"{fmt(r.get('val')):>7} {fmt(r.get('test')):>7} "
           f"{fmt(r.get('peak_val')):>7} {succ:>6}  {r['path']}")
   print("\nval and test are the SAME epoch (the trainer tests once, at the end); "
