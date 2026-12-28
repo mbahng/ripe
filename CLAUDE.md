@@ -7,6 +7,20 @@ Sweeps** — this file is the part that isn't in the code: how to drive the
 cluster, what each model family needs, and the mistakes that have actually cost
 runs.
 
+## Skills
+
+Three project skills in `.claude/skills/` carry the sweep workflow; prefer them over
+re-deriving these notes, and keep them in step when a procedure here changes.
+
+| skill | for |
+|---|---|
+| `check-sweep-spec` | validating a spec against its base config **before** launch |
+| `launch-sweep` | launching a batch: manifest, allocations, agents, verification |
+| `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
+
+The cluster-side scripts they drive are in `scripts/` (they have to arrive through
+the one central pull); batch manifests are in `setup/batch/`.
+
 ## The environment
 
 | | |

@@ -1,0 +1,142 @@
+[
+ {
+  "query": "Run these as sweeps on the cluster for 48-72 hours, one each for resnet34 and resnet50.",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Can you kick off the prototree densenet161 sweep?",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "I want to sweep ProtoPNet on vgg16_bn for bioscan.",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "pt_v16 ran out of time before it finished. Set it going again with a bigger trialtime.",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "I want three agents working on one sweep instead of three separate ones. How do I set that up?",
+  "expect": [
+   "launch-sweep"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "what's the status",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "How are the sweeps doing? Anything crashed or collapsed?",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Which trial won the densenet161 sweep, and what did it score?",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "One of the jobs is taking 26 minutes an epoch when it should be about 8. What's going on?",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "How do I stop the pt_r50 agent safely?",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Keep an eye on these and make sure nothing collapses.",
+  "expect": [
+   "watch-sweeps"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "I added a convnext_base sweep spec. Is it right?",
+  "expect": [
+   "check-sweep-spec"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "wandb logged the sampled learning rate but every trial seems to have trained at 1e-5. Why?",
+  "expect": [
+   "check-sweep-spec"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Look over setup/sweep/prototree_resnet101_caninv.yml before we launch it.",
+  "expect": [
+   "check-sweep-spec"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "I'm adding densenet201 to the prototree sweep family. Anything I need to watch out for?",
+  "expect": [
+   "check-sweep-spec"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Copy the saved/backbones directory from the cluster down to this machine.",
+  "expect": [
+   "remote"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "My ProtoTree forward pass throws a shape mismatch at the second add-on layer.",
+  "expect": [
+   "debug"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Explain how ProtoTree hard routing differs from soft routing.",
+  "expect": [
+   "explain"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "Commit everything I've changed.",
+  "expect": [
+   "commit"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ },
+ {
+  "query": "How much disk space is left on xtmp?",
+  "expect": [
+   "remote"
+  ],
+  "cwd": "/home/mbahng/Research/ripe"
+ }
+]
