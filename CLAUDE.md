@@ -17,6 +17,7 @@ re-deriving these notes, and keep them in step when a procedure here changes.
 | `check-sweep-spec` | validating a spec against its base config **before** launch |
 | `launch-sweep` | launching a batch: manifest, allocations, agents, verification |
 | `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
+| `add-backbone` | adding a trunk architecture, and staging/auditing `saved/backbones/` |
 
 The cluster-side scripts they drive are in `scripts/` (they have to arrive through
 the one central pull); batch manifests are in `setup/batch/`.
@@ -236,10 +237,27 @@ sweep dirs get pruned) the winning checkpoint to a stable path with provenance:
 
 ```
 saved/backbones/<dataset>_<arch>/model.pt
+saved/backbones/<dataset>_<arch>/cfg.yml
 saved/backbones/<dataset>_<arch>/source.json   # sweep, trial, epoch, score, dataset, arch
 ```
 
-Ten are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`.
+**Use `scripts/stage_backbone.py`; it is the only thing that should write
+`source.json`.** Writing it by hand let three schemas into `saved/backbones/` —
+the resnets carried the full set, the `*_506` dirs said `run` instead of `trial`
+and omitted `dataset`/`arch`, and the densenet161/vgg16_bn dirs recorded only a
+source path. All are normalised now, and `scripts/audit_backbones.py` loads every
+staged trunk through both models to keep it that way.
+
+Fourteen trunks are staged: `{bioscan1m,caninv}_resnet{18,34,50,101,152}`,
+`bioscan1m_{densenet161,vgg16_bn,geneticcnn}`, plus five unreferenced legacy
+`resnet*_506` copies. `resnet50_caninv_494_v3` has no provenance at all and
+nothing points at it.
+
+**Every trunk loads by one mechanism**: the flat classifier `state_dict` is
+re-prefixed onto `backbone.`, keys matching `HEAD_PREFIXES` are dropped, and the
+remaining key set must match exactly. `geneticcnn` was the exception until
+`fc1.` was added to those prefixes — its head is not called `fc`, so it had to be
+stripped by hand at staging.
 
 ## Monitoring and teardown
 
