@@ -4,18 +4,20 @@ Operational notes for running hyperparameter sweeps on the Duke cluster. The mec
 
 ## Skills
 
-Six project skills in `.claude/skills/` carry the sweep workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
+Four project skills in `.claude/skills/` and one project agent in `.claude/agents/` carry the sweep workflow and the porting workflow; prefer them over re-deriving these notes, and keep them in step when a procedure here changes.
 
 | skill | for |
 |---|---|
-| `check-sweep-spec` | validating a spec against its base config **before** launch |
 | `launch-sweep` | launching a batch: manifest, allocations, agents, verification |
 | `watch-sweeps` | status, diagnosis, results, stopping an agent safely |
-| `add-backbone` | adding a trunk architecture, and staging/auditing `saved/backbones/` |
 | `clean-runs` | pruning sweep output to reclaim disk, dry-run first |
 | `dry-run` | smoke-testing a config on mbarch before it costs an allocation |
 
-The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`.
+| agent | for |
+|---|---|
+| `check-sweep-spec` | checking specs against their base configs **before** launch, from a fresh context; `launch-sweep` spawns it for the whole manifest (script: `scripts/check_sweep_spec.py`) |
+
+The cluster-side scripts they drive are in `scripts/` (they have to arrive through the one central pull); batch manifests are in `setup/batch/`. `scripts/check_*_equivalence.py` and `scripts/check_prototree_routing.py` are the local guards on model arithmetic -- no GPU, no data, about a second each; run the relevant one after touching a model file.
 
 The reference PDFs this file cites by name (`Multimodal_ProtoTree.pdf`, ProtoPNeXt, the ProtoPNet supplement) are gitignored because they are 116 MB together; **`docs/references.md` records what is in each and what we took from it**, including the ProtoPNeXt findings we already implement and the one we do not.
 

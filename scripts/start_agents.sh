@@ -16,7 +16,7 @@ Usage: scripts/start_agents.sh <manifest> [--walltime H] [--id SWEEP_ID]
 
 Sends the sweep.py command to each ready session. Readiness comes from Slurm,
 not from sniffing a shell prompt: the cluster's oh-my-zsh theme ends its prompt
-with "> ripe git:(prototype)" -- no $, no # -- so the obvious prompt test never
+with "> ripe git:(<branch>)" -- no $, no # -- so the obvious prompt test never
 fires and every agent sits unstarted while the nodes burn allocation.
 
   <manifest>      the same batch table passed to launch_sweeps.sh

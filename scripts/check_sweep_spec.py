@@ -10,7 +10,7 @@ spec and its base config, so a stale dot path or a mistyped metric is caught
 before anything is launched.
 
 Usage:
-    uv run check_sweep_spec.py setup/sweep/prototree_resnet34_bioscan1m.yml
+    uv run check_sweep_spec.py setup/sweep/mlp_mnist_lr.yml
     uv run check_sweep_spec.py setup/sweep/*.yml --json
 
 Exit: 0 clean (warnings allowed), 1 errors found, 2 bad usage.

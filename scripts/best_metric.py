@@ -3,7 +3,7 @@
 Logger.save flattens every metric to <split>.<name>, so a sweep's metric.name
 has to match a flat key exactly. Used by sweep_status.sh; also handy alone:
 
-    python scripts/best_metric.py saved/sweep-<id> postpush_val.hard_balanced_accuracy
+    python scripts/best_metric.py saved/sweep-<id> val.accuracy
 
 Prints the best value, or "-" if no trial has logged that key yet (which for a
 postpush metric just means no push epoch has happened).

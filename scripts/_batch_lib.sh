@@ -4,7 +4,7 @@
 # with the specs so it arrives on the cluster through the one central pull:
 #
 #   # session  spec                                          trialtime
-#   pt_r34     setup/sweep/prototree_resnet34_bioscan1m.yml  12
+#   rn_mn      setup/sweep/mlp_mnist_lr.yml                    2
 #
 # Runtime state (Slurm job ids, resolved wandb sweep ids) is NOT in the manifest
 # -- it goes to saved/_batch/<manifest>.state, because it is per-launch and must

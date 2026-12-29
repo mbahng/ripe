@@ -8,8 +8,8 @@ than a guess.
 It rewrites the config to be cheap, runs main.py, polls nvidia-smi for the
 process's peak memory, and checks that val metrics were actually written.
 
-    python scripts/dry_run.py --cfg setup/cfg/prototree/prototree_resnet34_bioscan1m.yml
-    python scripts/dry_run.py --spec setup/sweep/protopnet_densenet161_bioscan1m.yml
+    python scripts/dry_run.py --cfg setup/cfg/mlp_mnist.yml
+    python scripts/dry_run.py --spec setup/sweep/mlp_mnist_lr.yml
     python scripts/dry_run.py --cfg <cfg> --fit 32 64 128      # memory vs batch
 
 Exit: 0 trained and logged a val metric, 1 the run failed or logged nothing,

@@ -79,28 +79,21 @@
  {
   "query": "I added a convnext_base sweep spec. Is it right?",
   "expect": [
-   "check-sweep-spec"
+   "none"
   ],
   "cwd": "/home/mbahng/Research/ripe"
  },
  {
   "query": "wandb logged the sampled learning rate but every trial seems to have trained at 1e-5. Why?",
   "expect": [
-   "check-sweep-spec"
+   "none"
   ],
   "cwd": "/home/mbahng/Research/ripe"
  },
  {
   "query": "Look over setup/sweep/prototree_resnet101_caninv.yml before we launch it.",
   "expect": [
-   "check-sweep-spec"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "I'm adding densenet201 to the prototree sweep family. Anything I need to watch out for?",
-  "expect": [
-   "check-sweep-spec"
+   "none"
   ],
   "cwd": "/home/mbahng/Research/ripe"
  },
@@ -136,48 +129,6 @@
   "query": "How much disk space is left on xtmp?",
   "expect": [
    "remote"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "Add efficientnet_b0 as a backbone for the ProtoPNet sweeps.",
-  "expect": [
-   "add-backbone"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "Can we try a timm model as the trunk instead?",
-  "expect": [
-   "add-backbone"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "Stage the winning convnext_tiny checkpoint as a backbone.",
-  "expect": [
-   "add-backbone"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "Are all the backbones in saved/backbones loading consistently?",
-  "expect": [
-   "add-backbone"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "What does a new architecture need before I can sweep it?",
-  "expect": [
-   "add-backbone"
-  ],
-  "cwd": "/home/mbahng/Research/ripe"
- },
- {
-  "query": "I want to support densenet169 in ProtoTree too.",
-  "expect": [
-   "add-backbone"
   ],
   "cwd": "/home/mbahng/Research/ripe"
  },
