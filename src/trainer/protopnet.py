@@ -127,6 +127,20 @@ class ProtoPNetTrainer(Trainer):
     self.separation_coef = float(loss_cfg["separation"])
     self.l1_coef = float(loss_cfg["l1"])
 
+    # Family-specific loss terms, keyed by the metric name they log under. A subclass
+    # fills this in __init__ (after calling super) and overrides _extra_losses; the
+    # three epoch loops then pick them up without being forked. Every key here must
+    # also be a key of self._metrics, or the accumulation raises.
+    self.extra_coefs: dict = {}
+
+  def _extra_losses(self) -> dict:
+    """Unweighted family-specific loss terms for the current batch, by metric name.
+
+    Called once per batch inside each epoch loop, after the forward pass, so a term
+    that needs forward state can read it off the model. Plain ProtoPNet has none.
+    """
+    return {}
+
 
   def _push_epoch(self, logger):
     """Push prototypes onto real patches, then record it like any other epoch.
@@ -146,16 +160,28 @@ class ProtoPNetTrainer(Trainer):
     pprint(self.metrics)
     logger.save(self)
 
+  def _prejoint_stages(self):
+    """(stage, epochs) pairs to run before the joint loop, in order.
+
+    One warm stage here. Deformable ProtoPNet inserts a second -- the reference trains
+    the rigid model with the offset predictor frozen before letting the parts move --
+    and overriding this is the whole of that change.
+    """
+    return [(self.Stage.WARM, self.warm_epochs)]
+
   def run(self, logger): 
     stopped = False
-    for _ in range(self.warm_epochs): 
-      print(f"Epoch: {self.epoch}")
-      self.train(stage=self.Stage.WARM)
-      self.val()
-      pprint(self.metrics)
-      logger.save(self)  
-      if self.convergence.update(self.metrics, self.epoch):
-        stopped = True
+    for stage, n_epochs in self._prejoint_stages():
+      for _ in range(n_epochs):
+        print(f"Epoch: {self.epoch}")
+        self.train(stage=stage)
+        self.val()
+        pprint(self.metrics)
+        logger.save(self)  
+        if self.convergence.update(self.metrics, self.epoch):
+          stopped = True
+          break
+      if stopped:
         break
 
     pushed_last = False
@@ -239,21 +265,29 @@ class ProtoPNetTrainer(Trainer):
     with torch.set_grad_enabled(stage != self.Stage.EVAL):
       return self._train(stage)
 
+  def _stage_setup(self, stage):
+    """Put the model in this stage's phase and return the optimizer that steps it.
+
+    None for an evaluation pass. A family with extra phases overrides this and
+    _prejoint_stages together; nothing else in the epoch loop needs to know.
+    """
+    if stage == self.Stage.EVAL:
+      print("evaluation")
+      return None
+    if stage == self.Stage.WARM:
+      self.model.warm_only()
+      return self.warm_optimizer
+    if stage == self.Stage.JOINT:
+      self.model.joint()
+      return self.joint_optimizer
+    if stage == self.Stage.LAST:
+      self.model.last_only()
+      return self.last_optimizer
+    raise ValueError(f"Not a valid stage: {stage}")
+
   def _train(self, stage):
     update = stage != self.Stage.EVAL
-    if stage == self.Stage.EVAL: 
-      print("evaluation")
-    elif stage == self.Stage.WARM: 
-      self.model.warm_only() 
-      optimizer = self.warm_optimizer
-    elif stage == self.Stage.JOINT: 
-      self.model.joint() 
-      optimizer = self.joint_optimizer
-    elif stage == self.Stage.LAST: 
-      self.model.last_only()
-      optimizer = self.last_optimizer
-    else: 
-      raise ValueError(f"Not a valid stage: {stage}")
+    optimizer = self._stage_setup(stage)
 
     train_metrics = deepcopy(self._metrics) 
     # Per-class recall tallies, for the accuracy a long-tailed split hides: plain
@@ -306,6 +340,12 @@ class ProtoPNetTrainer(Trainer):
           + self.separation_coef * separation_cost \
           + self.l1_coef * l1_cost
 
+      # Terms a subclass family adds (TesNet's two orthogonality costs, Deformable's
+      # offset L2). Empty for a plain ProtoPNet, so this costs nothing here.
+      extras = self._extra_losses()
+      for _name, _value in extras.items():
+        total_loss = total_loss + self.extra_coefs[_name] * _value
+
       if update: 
         self.model.zero_grad()
         total_loss.backward()
@@ -316,6 +356,8 @@ class ProtoPNetTrainer(Trainer):
       train_metrics["separation"] += separation_cost.item() * label.size(0)
       train_metrics["l1"] += l1_cost.item() * label.size(0)
       train_metrics["total_loss"] += total_loss.item() * label.size(0)
+      for _name, _value in extras.items():
+        train_metrics[_name] += _value.item() * label.size(0)
 
       # Calculate accuracy
       pred_labels = logits.argmax(dim=1)
@@ -338,6 +380,8 @@ class ProtoPNetTrainer(Trainer):
     train_metrics["cluster"] /= train_metrics["n_samples"]
     train_metrics["separation"] /= train_metrics["n_samples"]
     train_metrics["l1"] /= train_metrics["n_samples"]
+    for _name in self.extra_coefs:
+      train_metrics[_name] /= train_metrics["n_samples"]
 
     self.metrics["train"] = train_metrics
     if update: self.epoch += 1 
@@ -382,11 +426,19 @@ class ProtoPNetTrainer(Trainer):
           + self.separation_coef * separation_cost \
           + self.l1_coef * l1_cost
 
+      # Terms a subclass family adds (TesNet's two orthogonality costs, Deformable's
+      # offset L2). Empty for a plain ProtoPNet, so this costs nothing here.
+      extras = self._extra_losses()
+      for _name, _value in extras.items():
+        total_loss = total_loss + self.extra_coefs[_name] * _value
+
       val_metrics["cross_entropy"] += ce_loss.item() * label.size(0)
       val_metrics["cluster"] += cluster_cost.item() * label.size(0)
       val_metrics["separation"] += separation_cost.item() * label.size(0)
       val_metrics["l1"] += l1_cost.item() * label.size(0)
       val_metrics["total_loss"] += total_loss.item() * label.size(0)
+      for _name, _value in extras.items():
+        val_metrics[_name] += _value.item() * label.size(0)
 
       # Calculate accuracy
       pred_labels = logits.argmax(dim=1)
@@ -409,6 +461,8 @@ class ProtoPNetTrainer(Trainer):
     val_metrics["cluster"] /= val_metrics["n_samples"]
     val_metrics["separation"] /= val_metrics["n_samples"]
     val_metrics["l1"] /= val_metrics["n_samples"]
+    for _name in self.extra_coefs:
+      val_metrics[_name] /= val_metrics["n_samples"]
 
     self.metrics["val"] = val_metrics
     return val_metrics
@@ -452,11 +506,19 @@ class ProtoPNetTrainer(Trainer):
           + self.separation_coef * separation_cost \
           + self.l1_coef * l1_cost
 
+      # Terms a subclass family adds (TesNet's two orthogonality costs, Deformable's
+      # offset L2). Empty for a plain ProtoPNet, so this costs nothing here.
+      extras = self._extra_losses()
+      for _name, _value in extras.items():
+        total_loss = total_loss + self.extra_coefs[_name] * _value
+
       test_metrics["cross_entropy"] += ce_loss.item() * label.size(0)
       test_metrics["cluster"] += cluster_cost.item() * label.size(0)
       test_metrics["separation"] += separation_cost.item() * label.size(0)
       test_metrics["l1"] += l1_cost.item() * label.size(0)
       test_metrics["total_loss"] += total_loss.item() * label.size(0)
+      for _name, _value in extras.items():
+        test_metrics[_name] += _value.item() * label.size(0)
 
       # Calculate accuracy
       pred_labels = logits.argmax(dim=1)
@@ -478,6 +540,8 @@ class ProtoPNetTrainer(Trainer):
     test_metrics["cluster"] /= test_metrics["n_samples"]
     test_metrics["separation"] /= test_metrics["n_samples"]
     test_metrics["l1"] /= test_metrics["n_samples"]
+    for _name in self.extra_coefs:
+      test_metrics[_name] /= test_metrics["n_samples"]
 
     self.metrics["test"] = test_metrics
     return test_metrics
@@ -509,14 +573,16 @@ class ProtoPNetTrainer(Trainer):
 
     self.model.eval()
     prototype_shape = self.model.prototype_shape
-    n_prototypes, _, proto_h, proto_w = prototype_shape
+    n_prototypes = prototype_shape[0]
 
     device = self.model.prototype_vectors.device
-    assert proto_h == 1 and proto_w == 1, "push assumes 1x1 prototypes"
+    # A prototype is push_patch_dim numbers however it is shaped: D for a 1x1 prototype,
+    # D x ph x pw for a deformable one, whose parts are gathered before the comparison.
+    patch_dim = self.model.push_patch_dim
     # global_min_proto_dist[i]: closest distance from prototype i to any patch of any image of its class so far
     global_min_proto_dist = torch.full((n_prototypes,), float("inf"), device=device)
     # the patch (feature vector) that achieved it
-    global_min_fmap_patches = torch.zeros(n_prototypes, prototype_shape[1], device=device)
+    global_min_fmap_patches = torch.zeros(n_prototypes, patch_dim, device=device)
 
     target_classes = self.model.prototype_class_identity.argmax(dim=1).to(device)  # (n_prototypes,)
     prototype_ids = torch.arange(n_prototypes, device=device)
@@ -570,7 +636,7 @@ class ProtoPNetTrainer(Trainer):
 
     # a prototype with no image of its class anywhere in the push set keeps its current value
     updated = torch.isfinite(global_min_proto_dist).view(-1, 1, 1, 1)
-    new_vectors = global_min_fmap_patches.reshape(tuple(prototype_shape))
+    new_vectors = self.model.unflatten_push_patch(global_min_fmap_patches)
     self.model.prototype_vectors.data.copy_(torch.where(updated, new_vectors, self.model.prototype_vectors.data))
 
     # Only meaningful against the pushed vectors, so this has to follow the copy above.

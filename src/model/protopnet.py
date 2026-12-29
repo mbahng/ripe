@@ -8,6 +8,7 @@ from .densenet import DenseNet, densenet_cfgs
 from .convnext import ConvNeXt
 from .geneticcnn import GeneticCNN2D
 from ..receptive_field import compute_proto_layer_rf_info_v2
+from .activations import build_addon_layers
 
 # Classifier-head prefixes to drop when loading a trunk. The trunk is built with
 # num_classes=0 / class_count=0, so no head exists to receive them and strict=True
@@ -17,10 +18,17 @@ from ..receptive_field import compute_proto_layer_rf_info_v2
 # while every other architecture loaded directly.
 HEAD_PREFIXES = ("fc.", "fc1.")
 
-class ProtoPNet(nn.Module): 
+class ProtoPNet(nn.Module):
+
+  # Whether this family's prototypes may carry spatial extent. ProtoPNet's cosine is a
+  # 1x1 convolution over the channel axis of a single latent patch, so anything larger
+  # is a silent mis-comparison rather than a bigger prototype; Deformable ProtoPNet
+  # gathers its parts first and then compares at 1x1, so it sets this True.
+  SPATIAL_PROTOTYPES = False
 
   def __init__(self, img_size, backbone: str, prototype_shape: tuple, num_classes: int,
-               backbone_checkpoint: str = ""): 
+               backbone_checkpoint: str = "", num_addon_layers: int = 2,
+               include_sigmoid: bool = True):
     super().__init__()
     self.img_size = img_size
 
@@ -100,17 +108,20 @@ class ProtoPNet(nn.Module):
         raise ValueError("The number of prototypes must be a multiple of the number of classes.")
     self.num_classes = num_classes
     self.num_prototypes = prototype_shape[0]
-    if self.prototype_shape[2] != 1 or self.prototype_shape[3] != 1:
+    self.num_prototypes_per_class = self.num_prototypes // num_classes
+    if not self.SPATIAL_PROTOTYPES and (self.prototype_shape[2] != 1 or self.prototype_shape[3] != 1):
       raise ValueError(
         f"Only 1x1 prototypes are supported, got {self.prototype_shape[2]}x{self.prototype_shape[3]}. "
         "The cosine is taken over the channel dimension of a single latent patch.")
 
-    self.add_on_layers = nn.Sequential(
-      nn.Conv2d(in_channels=first_add_on_layer_in_channels, out_channels=self.prototype_shape[1], kernel_size=1),
-      nn.ReLU(),
-      nn.Conv2d(in_channels=self.prototype_shape[1], out_channels=self.prototype_shape[1], kernel_size=1),
-      nn.Sigmoid()
-      )
+    # The reference's AddonLayers stack at the requested depth. The default
+    # (2 layers, sigmoid) is Conv-ReLU-Conv-Sigmoid, which is the stack this class has
+    # always built, so state dicts from before this parameter existed still load.
+    self.num_addon_layers = num_addon_layers
+    self.include_sigmoid = include_sigmoid
+    self.add_on_layers, _ = build_addon_layers(
+        first_add_on_layer_in_channels, self.prototype_shape[1],
+        num_addon_layers, include_sigmoid)
     self.prototype_vectors = nn.Parameter(torch.rand(self.prototype_shape), requires_grad=True)
 
     self.prototype_activation_function = 'cosine'
@@ -209,6 +220,20 @@ class ProtoPNet(nn.Module):
     x = self.backbone(x)
     x = self.add_on_layers(x)       # (B, 128, 7, 7)
     return x, self.distances(x)     # (B, 128, 7, 7), (B, 2000, 7, 7)
+
+  @property
+  def push_patch_dim(self) -> int:
+    """Channel width of one patch as push_forward returns it.
+
+    A prototype is this many numbers, however they are shaped. Deformable prototypes
+    gather one latent vector per prototypical part and compare the stack, so there the
+    width is D x ph x pw while the stored parameter is still (D, ph, pw).
+    """
+    return self.prototype_shape[1]
+
+  def unflatten_push_patch(self, patches: torch.Tensor) -> torch.Tensor:
+    """(P, push_patch_dim) patches as a tensor shaped like prototype_vectors."""
+    return patches.reshape(tuple(self.prototype_shape))
 
   def warm_only(self): 
     for p in self.backbone.parameters():
