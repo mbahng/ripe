@@ -410,6 +410,8 @@ Two behaviours in the logs that are correct and look alarming:
 
 - Sweep metric: `postpush_val.hard_balanced_accuracy`; convergence and abandon both key off `val.hard_balanced_accuracy`. **Always report hard-routed balanced accuracy** for ProtoTree — soft numbers are not comparable and are not what the model is for.
 - `k_for_topk` is the decisive knob. All thirteen early manual runs used `k=1` and plateaued at 0.666; sweeping `{1, 3, 5}` is what broke past it.
+- **`k=1` has never won a sweep and should come out of the search.** It is kept in `{1, 3, 5}` for the historical reason above, but pooled over all 63 trials of the five narrow bioscan sweeps (`sqhsmpo5`, `lncyvzgf`, `7zg2m7o5`, `i7h4i6n1`, `7qearxdp`), peak `val.hard_balanced_accuracy` by k is **k=1: n=11, mean 0.7160, best 0.7654; k=3: n=17, mean 0.7414, best 0.7766; k=5: n=35, mean 0.7464, best 0.7759.** k=1 is the worst arm in every one of the four sweeps that sampled it; k=3 and k=5 are indistinguishable and both should stay. It consumed 17% of narrow trials and **25% of the wide sweeps'** much scarcer ones. Searching `{3, 5}` buys roughly a fifth more trials for nothing.
+- **Orthogonality's optimum is interior, so widening its range is not a lever.** Over the same 63 trials the best trial per sweep sat at 0.16 / 0.21 / 1.10 / 0.89 / 0.24 against a search range of 0.05-1.5 -- scattered through the middle, with no accumulation at the ceiling, and Spearman against score weak and inconsistent (+0.36, +0.10, +0.35, +0.24, -0.09). So the ConvNeXt edge-clustering rule does **not** fire here, and the very high values the wide trials chose (46, 839) are best read as the price of keeping 1023 prototypes apart in a larger latent, not as a benefit that the narrow range was cutting off. Checked specifically because the wide sweeps made it look like a missed lever; it is not.
 - Backbone quality dominates everything else: the same recipe scored 0.5542 on a resnet18 trunk and 0.7062 on resnet50.
 - Pinned: `warm_epochs: 15`, `joint_epochs: 60`, `depth: 10`.
 - Per-dataset architecture — bioscan `proto_channels: 0` + 1 add-on layer, caninv `proto_channels: 128` + 2. Do not carry a caninv tuning result over to bioscan (orthogonality range, `proto_channels`, add-on layers and depth have each had to be un-generalised once).
@@ -579,7 +581,6 @@ Fourteen architectures swept; the staged eight are marked. `staged` is the epoch
 | trunk | val | test | peak | staged | sweep/trial | where |
 |---|---|---|---|---|---|---|
 | **densenet161** | 0.8604 | 0.8583 | **0.8647** | ep 45 ✓ | `saved/sweep-k03jfrpr/3l9ksido` | dcc |
-| densenet161 (2nd sweep) | 0.8583 | 0.8626 | 0.8635 | | `saved/sweep-h7jtbqvc/3gorp1b8` | dcc |
 | resnet152 | - | - | 0.8612 | ep 35 ✓ | `saved/sweep-zc2pzm7i/gzy25wsq` | dcc |
 | densenet121 | 0.8499 | 0.8520 | 0.8566 | | `saved/sweep-bun23ckw/f1ayjqlm` | dcc |
 | resnet50 | 0.8553 | 0.8512 | 0.8553 | ep 49 ✓ | `saved/sweep-vrqytzep/tli3q81e` | dcc |
@@ -594,7 +595,9 @@ Fourteen architectures swept; the staged eight are marked. `staged` is the epoch
 | resnet18 | 0.8258 | 0.8214 | 0.8258 | ep 49 ✓ | `saved/sweep-bvsbits6/wwbop7p0` | dcc |
 | **geneticcnn** (dna) | - | - | **0.9889** | ep 96 ✓ | sweep `g3swq76r/ds0artho`, **pruned** | dcc |
 
-caninv (494 classes), staged trunks only: resnet152 0.8598 (ep 48), resnet50 0.8451 (ep 81), resnet101 0.8371 (ep 80, trial peak 0.8397), resnet34 0.8200 (ep 117), resnet18 0.8112 (ep 100, trial peak 0.8147), geneticcnn 0.9945 (ep 64).
+**Correction (2026-12-28):** `sweep-h7jtbqvc` was listed here as a second bioscan1m densenet161 sweep. It is `densenet161_caninv` -- its `sweep.yml` names that config and its trials carry `num_classes: 494` -- so it was a 494-class row sitting in a 506-class table, exactly the comparison the third caveat above forbids. Moved to the caninv line below (best val 0.8641).
+
+caninv (494 classes), staged trunks only: densenet161 0.8641 (sweep `h7jtbqvc`), resnet152 0.8598 (ep 48), resnet50 0.8451 (ep 81), resnet101 0.8371 (ep 80, trial peak 0.8397), resnet34 0.8200 (ep 117), resnet18 0.8112 (ep 100, trial peak 0.8147), geneticcnn 0.9945 (ep 64).
 
 ### ProtoPNet (balanced accuracy)
 
@@ -643,6 +646,90 @@ Success rate is the fraction of **samples** classified with no genetic node on t
 | ALP t=1.0 / t=0.0 -- **degenerate** | 0% image | 0.8965 | 0.9035 | - | `saved/alp2_t1.0`, `saved/D_t0.0` | local |
 
 The two degenerate rows are the genetic model under another name and must never be quoted as multimodal results. The deferral frontiers are not checkpoints -- they are post-hoc evaluations of an (image, genetic) pair -- so their curves live in their own sections above rather than here.
+
+### What a difference has to be to be real
+
+Every number in the tables above is one sweep's best trial, and a sweep is a stochastic search: re-running the same config with a different seed re-samples the whole trajectory. Several configs have been swept **twice, independently, at full budget**, which measures that directly -- the gap between two such sweeps is what a re-run can produce with nothing changed.
+
+| config | sweep A | sweep B | range | epochs |
+|---|---|---|---|---|
+| `protopnet_resnet34_bioscan1m` | 0.8379 | 0.8375 | **0.0004** | 115 |
+| `protopnet_resnet50_bioscan1m` | 0.8597 | 0.8565 | **0.0032** | 115 |
+| `prototree_resnet50_caninv` | 0.7055 | 0.6997 | **0.0058** | 76 |
+| `prototree_resnet34_bioscan1m` | 0.7769 | 0.7689 | **0.0081** | 76 |
+| `prototree_resnet50_bioscan1m` | 0.7567 | 0.7470 | **0.0097** | 76 |
+
+**ProtoPNet sweeps repeat to within ~0.3 points; ProtoTree sweeps to within ~1 point.** So:
+
+- **A ProtoTree difference under 0.010 is not a result.** This retires a lot of past reasoning: the staged tree's 0.7769 against the 2026-12-21 sweep's 0.7689, and 0.7759 against 0.7808 for depth 10 vs 11, are both inside one re-run's range. Where this file says a lever was "worth +0.5 points", it was worth nothing measurable.
+- **It also tells you which findings are safe.** The wide-prototype sweeps landing at 0.7239 against 0.7709 are 4.7 points down, five times the noise floor; vgg16_bn's 0.5081 is 25 points below the field. Those stand.
+- **ProtoTree is the noisier family by 3x**, which is consistent with its accuracy coming from discrete routing decisions rather than a smooth head.
+
+Comparisons against a truncated sweep are not replicates and are excluded above: `protopnet_resnet18_bioscan1m` reads 0.8124 against 0.6640, but the second ran 20 epochs of 115.
+
+### Every full-budget sweep, with spread
+
+All 55 sweeps that ran a full schedule, with the best trial and the spread among the trials that survived pruning. Regenerate with `scripts/sweep_stats.py` (on the cluster: `python3 scripts/sweep_stats.py saved`), which reads `metrics.json` and each sweep's own `metric.name`.
+
+**The three `*_wide` sweeps are deliberately absent from this table.** They were still running when it was regenerated, and `sweep_stats.py` cannot tell a trial that finished from one that is mid-schedule -- it read in-flight trials as final and reported `2ng2ejoi` as `0.6396 +- 0.1427, worst 0.4748`, where the worst figure was a trial that had simply not got there yet. A running sweep has no place in a table of finished ones; **In flight** below carries their live numbers instead.
+
+**`n kept` is not the number of trials run.** `clean-runs` keeps the top 3 by the sweep's metric, so the spread below is among the *survivors* and is a lower bound on the search's true spread -- it says how peaked the top of the search was, not how variable the config is. For that, use the replicate table above. Sweeps whose trials all died early (13 of them, 2-8 epochs: OOMs, bad lr ranges, the `run.optimizer.lr` key bug) are omitted.
+
+| config | sweep | n kept | best | top-3 mean ± sd | worst kept | median ep |
+|---|---|---|---|---|---|---|
+| `convnext_small_bioscan1m` | `zk1nnj2r` | 3 | **0.8398** | 0.8326 ± 0.0064 | 0.8278 | 50 |
+| `convnext_small_caninv` | `was7yql4` | 3 | **0.8533** | 0.8432 ± 0.0088 | 0.8371 | 120 |
+| `convnext_tiny_bioscan1m` | `xcm9oohq` | 3 | **0.8236** | 0.8215 ± 0.0018 | 0.8202 | 50 |
+| `convnext_tiny_caninv` | `idhdey27` | 3 | **0.8347** | 0.8329 ± 0.0016 | 0.8319 | 120 |
+| `densenet121_bioscan1m` | `bun23ckw` | 3 | **0.8566** | 0.8546 ± 0.0018 | 0.8532 | 50 |
+| `densenet121_caninv` | `v9mew5it` | 3 | **0.8486** | 0.8480 ± 0.0007 | 0.8473 | 120 |
+| `densenet161_bioscan1m` | `k03jfrpr` | 3 | **0.8647** | 0.8636 ± 0.0011 | 0.8624 | 50 |
+| `densenet161_caninv` | `h7jtbqvc` | 3 | **0.8641** | 0.8635 ± 0.0007 | 0.8627 | 120 |
+| `densenet201_bioscan1m` | `wn70hdo7` | 4 | **0.8573** | 0.8570 ± 0.0003 | 0.8540 | 50 |
+| `densenet201_caninv` | `lgvismdp` | 3 | **0.8532** | 0.8491 ± 0.0047 | 0.8440 | 120 |
+| `resnet101_bioscan1m` | `umftnxqm` | 3 | **0.8540** | 0.8502 ± 0.0036 | 0.8468 | 50 |
+| `resnet101_caninv` | `o9xerypc` | 3 | **0.8397** | 0.8371 ± 0.0023 | 0.8355 | 120 |
+| `resnet152_bioscan1m` | `zc2pzm7i` | 3 | **0.8612** | 0.8484 ± 0.0110 | 0.8418 | 48 |
+| `resnet152_caninv` | `56chxbas` | 3 | **0.8598** | 0.8498 ± 0.0089 | 0.8426 | 84 |
+| `resnet18_bioscan1m` | `bvsbits6` | 3 | **0.8258** | 0.8251 ± 0.0012 | 0.8237 | 50 |
+| `resnet18_caninv` | `p66tskdg` | 3 | **0.8147** | 0.8136 ± 0.0010 | 0.8128 | 120 |
+| `resnet34_bioscan1m` | `b6w5kgz5` | 3 | **0.8324** | 0.8317 ± 0.0011 | 0.8305 | 50 |
+| `resnet34_caninv` | `zv6y2za0` | 3 | **0.8200** | 0.8172 ± 0.0037 | 0.8130 | 120 |
+| `resnet50_bioscan1m` | `vrqytzep` | 3 | **0.8553** | 0.8542 ± 0.0011 | 0.8532 | 50 |
+| `resnet50_caninv` | `7ugw1cmw` | 3 | **0.8490** | 0.8481 ± 0.0008 | 0.8474 | 120 |
+| `vgg13_bn_bioscan1m` | `8etqcngn` | 3 | **0.8390** | 0.8368 ± 0.0022 | 0.8347 | 50 |
+| `vgg13_bn_caninv` | `gfveg885` | 3 | **0.8216** | 0.8184 ± 0.0047 | 0.8129 | 120 |
+| `vgg16_bn_bioscan1m` | `tq4d7yo6` | 3 | **0.8420** | 0.8397 ± 0.0022 | 0.8377 | 50 |
+| `vgg16_bn_caninv` | `szcxbbrg` | 3 | **0.8435** | 0.8383 ± 0.0045 | 0.8356 | 120 |
+| `vgg19_bn_bioscan1m` | `tqjcu6mr` | 3 | **0.8349** | 0.8309 ± 0.0041 | 0.8267 | 50 |
+| `vgg19_bn_caninv` | `o8uu3mjw` | 3 | **0.8244** | 0.8220 ± 0.0027 | 0.8190 | 120 |
+| `protopnet_densenet161_bioscan1m` | `vno759la` | 3 | **0.8596** | 0.8523 ± 0.0064 | 0.8472 | 104 |
+| `protopnet_resnet101_bioscan1m` | `1kr00vdg` | 3 | **0.8471** | 0.8441 ± 0.0027 | 0.8418 | 115 |
+| `protopnet_resnet101_caninv` | `p3k22mpe` | 3 | **0.8305** | 0.8281 ± 0.0023 | 0.8260 | 115 |
+| `protopnet_resnet152_caninv` | `e1gtj50b` | 3 | **0.8222** | 0.8201 ± 0.0023 | 0.8177 | 115 |
+| `protopnet_resnet18_bioscan1m` | `f651doxx` | 3 | **0.8124** | 0.8102 ± 0.0021 | 0.8082 | 110 |
+| `protopnet_resnet18_caninv` | `jiy466fi` | 3 | **0.7919** | 0.7909 ± 0.0011 | 0.7897 | 115 |
+| `protopnet_resnet34_bioscan1m` | `ycm0ffpc` | 3 | **0.8379** | 0.8368 ± 0.0011 | 0.8357 | 115 |
+| `protopnet_resnet34_bioscan1m` | `whcp7733` | 3 | **0.8375** | 0.8367 ± 0.0013 | 0.8352 | 115 |
+| `protopnet_resnet34_caninv` | `qvs4h2qx` | 3 | **0.8132** | 0.8109 ± 0.0025 | 0.8083 | 115 |
+| `protopnet_resnet50_bioscan1m` | `fvf0r70j` | 4 | **0.8597** | 0.8582 ± 0.0015 | 0.8559 | 115 |
+| `protopnet_resnet50_bioscan1m` | `a16a81im` | 4 | **0.8565** | 0.8542 ± 0.0028 | 0.8503 | 115 |
+| `protopnet_resnet50_caninv` | `f147pild` | 3 | **0.8299** | 0.8294 ± 0.0004 | 0.8291 | 115 |
+| `protopnet_vgg16_bn_bioscan1m` | `m2kn7mhu` | 3 | **0.7971** | 0.7944 ± 0.0024 | 0.7928 | 115 |
+| `prototree_densenet161_bioscan1m` | `7qearxdp` | 3 | **0.7659** | 0.7479 ± 0.0170 | 0.7321 | 76 |
+| `prototree_resnet101_bioscan1m` | `q333tkv1` | 3 | **0.7768** | 0.7733 ± 0.0047 | 0.7680 | 76 |
+| `prototree_resnet101_caninv` | `zyxjshz3` | 3 | **0.7183** | 0.7155 ± 0.0026 | 0.7130 | 76 |
+| `prototree_resnet152_caninv` | `5q04z1rq` | 3 | **0.7179** | 0.7150 ± 0.0033 | 0.7114 | 76 |
+| `prototree_resnet18_bioscan1m` | `c0n3g1n0` | 3 | **0.7084** | 0.7043 ± 0.0035 | 0.7018 | 76 |
+| `prototree_resnet18_caninv` | `9nxsdwry` | 3 | **0.6318** | 0.6313 ± 0.0006 | 0.6306 | 76 |
+| `prototree_resnet34_bioscan1m` | `sqhsmpo5` | 3 | **0.7769** | 0.7741 ± 0.0027 | 0.7717 | 76 |
+| `prototree_resnet34_bioscan1m` | `lncyvzgf` | 3 | **0.7689** | 0.7675 ± 0.0022 | 0.7650 | 76 |
+| `prototree_resnet34_caninv` | `j3xf9fc1` | 3 | **0.7135** | 0.7046 ± 0.0084 | 0.6968 | 76 |
+| `prototree_resnet50_bioscan1m` | `7zg2m7o5` | 4 | **0.7567** | 0.7547 ± 0.0030 | 0.7477 | 76 |
+| `prototree_resnet50_bioscan1m` | `i7h4i6n1` | 3 | **0.7470** | 0.7293 ± 0.0153 | 0.7200 | 76 |
+| `prototree_resnet50_caninv` | `t5pl80vb` | 3 | **0.7055** | 0.7019 ± 0.0031 | 0.6997 | 76 |
+| `prototree_resnet50_caninv` | `i4pt05cg` | 3 | **0.6997** | 0.6695 ± 0.0433 | 0.6199 | 76 |
+| `prototree_vgg16_bn_bioscan1m` | `by3193nt` | 3 | **0.5081** | 0.5034 ± 0.0068 | 0.4956 | 76 |
 
 ## Monitoring and teardown
 
@@ -839,6 +926,48 @@ Searching `proto_channels {512, 1024, 2048}`, `orthogonality` log-uniform `0.05 
 **Controls, from the narrow sweeps** (peak val hard): resnet34 0.7709, densenet161 0.7677, resnet50 0.7505.
 
 **What would falsify it:** the wide trials landing at or below those, with the best orthogonality not clustering high. Widening is nearly free in memory -- dry-run peaks of 6.8 GB (r34 @128), 13.7 GB (r50 @128) and 8.8 GB (d161 @32) -- so a null result here costs only the allocation, and would say the 1023-prototype routing layer is not capacity-bound on image features the way it is on barcodes.
+
+#### Correction, 2026-12-29: only the resnet34 arm tests the hypothesis
+
+`proto_channels: 0` means D = the trunk's `backbone.out_channels`, and that number is **not the same across the three trunks**: resnet34 emits 512, resnet50 **2048**, densenet161 **2208**. One grid of `{512, 1024, 2048}` therefore means three different experiments:
+
+| trunk | narrow D | wide searches | what it actually tests |
+|---|---|---|---|
+| resnet34 | **512** | 512, 1024, 2048 | genuinely widens (2x, 4x) -- **the only real test** |
+| resnet50 | **2048** | 512, 1024, 2048 | max *equals* the control; the rest narrow it 2-4x |
+| densenet161 | **2208** | 512, 1024, 2048 | every option is **below** the control |
+
+Worse, the analogy does not even apply to the latter two. The genetic fix was 1023 prototypes in a **64**-dim trunk -- 16x over-complete, where near-orthogonality is geometrically impossible, which is why it needed `orthogonality: 300`. At 1023 prototypes in 2048 or 2208 dims those trunks are **under-complete**, so the bottleneck cannot exist there by construction. The resnet50 and densenet161 allocations were uninformative before they started, and their deficits below are the expected consequence of narrowing, not evidence about capacity. The spec was written by copying one grid across three trunks without resolving what the sentinel `0` meant for each -- see `check-sweep-spec`.
+
+#### Results so far (2026-12-29, ~18 h in, sweeps still running)
+
+Peak `val.hard_balanced_accuracy`, every trial, read off the epoch metrics:
+
+| sweep | trunk | best | proto_channels | addon | k | orthogonality |
+|---|---|---|---|---|---|---|
+| `2ng2ejoi` | r34 | **0.7253** | 1024 | 1 | 3 | 46.0 |
+| | | 0.7238 | 2048 | 1 | 3 | 31.0 |
+| | | 0.6985 | 2048 | 2 | 1 | 5.1 |
+| | | 0.6912 | 2048 | 2 | 3 | 38.9 |
+| | | abandoned ep 4 | 2048 | 1 | 3 | 0.066 |
+| `mm6gxsfa` | r50 | **0.6945** | 1024 | 2 | 5 | 839 |
+| `89nbgmpw` | d161 | **0.7154** | 1024 | 2 | 3 | 0.20 |
+
+**Compare best-of-first-5 against best-of-first-5, not against a finished sweep.** The controls ran 13-16 trials each, so quoting their final best against a 5-trial search measures budget, not architecture. Matched:
+
+| trunk | narrow best-of-5 | wide best-of-5 | gap |
+|---|---|---|---|
+| r34 `sqhsmpo5` | 0.7693 | **0.7253** (5 trials) | -4.4 |
+| r34 `lncyvzgf` | 0.7496 | | -2.4 |
+| r50 `7zg2m7o5` | 0.7570 | **0.6945** (4) | -6.3 |
+| r50 `i7h4i6n1` | 0.7243 | | -3.0 |
+| d161 `7qearxdp` | 0.7528 | **0.7154** (2) | -3.7 |
+
+The wide arm is below in all five pairings, so the budget objection shrinks the gap but does not remove it. **It does remove the claim that the gap is many times the noise floor.** The ~1-point figure under **What a difference has to be to be real** is the spread between two *finished* sweeps' best trials -- the variance of best-of-many -- and it does not bound best-of-5. The right yardstick is the two narrow r34 replicates at five trials: 0.7693 against 0.7496, a **2.0-point** spread. Against that, r34's 2.4-4.4 is 1.2-2.2x noise. Suggestive; not a result.
+
+**The orthogonality half of the falsification criterion came out the other way.** The best trials chose 46 and 839 against a narrow ceiling of 1.5 -- **31x and 559x** above anything the narrow sweeps could reach, with 839 near the 1000 bound. By the ConvNeXt lesson under **VGG / DenseNet / ConvNeXt** (best trials clustering at an edge means widen the range), that argues the range is still too narrow, not that the knob is inert. The one low value, 0.20, is from the densenet161 sweep, which never widened anything.
+
+**Status: do not conclude yet.** resnet34 needs ~10 more trials to match its control's budget and has time for roughly that. Nothing here should be written up as a null until it gets there.
 
 **Why it matters:** the image tree needs ~0.81 for 0.85 at t=0.9 to be reachable, against a best-ever 0.7808. Nothing else in **Every way of improving the image ProtoTree** moved it more than 0.5 points.
 
