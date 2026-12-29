@@ -80,16 +80,38 @@ def cheapen(cfg: dict, subsample: float, batch: int | None, epochs: int) -> list
   if batch:
     notes.append(f"batch forced to {batch}")
 
-  for path, value in (("run.warm_epochs", 1), ("run.joint_epochs", epochs),
-                      ("run.last_only_epochs", 0)):
+  # warm_pre_offset is Deformable ProtoPNet's extra pre-joint stage; left at its
+  # configured 5 it would dominate a dry run's wall clock while testing nothing a
+  # single epoch does not.
+  # At least two joint epochs, for the push_every reason directly below.
+  joint_epochs = max(epochs, 2)
+  for path, value in (("run.warm_epochs", 1), ("run.warm_pre_offset_epochs", 1),
+                      ("run.joint_epochs", joint_epochs), ("run.last_only_epochs", 0)):
     if get(cfg, path) is not None:
       set_nested_value(cfg, path, value)
+
+  # A single-phase config (no per-phase keys) trains for run.total_epochs, so
+  # shorten that instead; left alone, a dry run of a 10-epoch config trains 10.
+  phase_keys = ("run.warm_epochs", "run.joint_epochs", "run.last_only_epochs")
+  if get(cfg, "run.total_epochs") is not None and all(get(cfg, p) is None for p in phase_keys):
+    set_nested_value(cfg, "run.total_epochs", max(epochs, 1))
+    notes.append(f"total_epochs set to {max(epochs, 1)}")
 
   # Push is where the prototype models keep their surprises, so exercise it --
   # but never visualise: _displayable denormalises with 3-channel ImageNet
   # statistics and crashes on a 4-channel DNA tensor.
-  for path, value in (("run.push.every", 1), ("run.push.visualize_every", 0),
-                      ("run.push.visualize", False), ("run.push_every", 1),
+  #
+  # push_every is 2, NOT 1, and the difference is the whole validity of the run.
+  # `ProtoPNetTrainer.run` spends a joint epoch on a push *instead of* training
+  # ("this joint epoch is a push instead of a training epoch"), so push_every: 1
+  # turns every joint epoch into a push and the joint phase never trains at all.
+  # That is the phase where the backbone is unfrozen and where peak memory is
+  # set: ProtoPNet resnet50 at batch 64 measured 1.5 GB under push_every: 1 and
+  # 7.0 GB once a joint epoch actually ran. ProtoTree is not affected -- it
+  # pushes in addition to training, not instead of it -- but 2 is correct there
+  # too. With joint_epochs >= 2 above, joint epoch 1 trains and epoch 2 pushes.
+  for path, value in (("run.push.every", 2), ("run.push.visualize_every", 0),
+                      ("run.push.visualize", False), ("run.push_every", 2),
                       ("run.push_visualize_every", 0)):
     if get(cfg, path) is not None:
       set_nested_value(cfg, path, value)
@@ -112,7 +134,8 @@ def cheapen(cfg: dict, subsample: float, batch: int | None, epochs: int) -> list
 
 
 def build_cfg(cfg_path: Path, spec: dict | None, subsample: float,
-              batch: int | None, epochs: int, name: str):
+              batch: int | None, epochs: int, name: str,
+              random_trunk: bool = False):
   cfg = yaml.safe_load(cfg_path.read_text())
   fixed = 0
   if spec:
@@ -124,6 +147,17 @@ def build_cfg(cfg_path: Path, spec: dict | None, subsample: float,
         set_nested_value(cfg, path, block["value"])
         fixed += 1
   notes = cheapen(cfg, subsample, batch, epochs)
+  if random_trunk:
+    # Blank the staged-trunk pointer so the config can be measured on a machine
+    # where that trunk is not staged. The trunk is *constructed* identically
+    # either way -- same architecture, num_classes=0 -- and the checkpoint is
+    # loaded with map_location="cpu", so peak GPU memory is unaffected; only the
+    # weights are random. Memory only. Never judge whether a config *learns*
+    # from a --random-trunk run.
+    before = get(cfg, "run.model.backbone_checkpoint")
+    if before:
+      set_nested_value(cfg, "run.model.backbone_checkpoint", "")
+      notes.append("trunk weights random (--random-trunk): memory is valid, accuracy is not")
   cfg["name"] = name
   return cfg, notes, fixed
 
@@ -214,7 +248,11 @@ def main() -> int:
   ap.add_argument("--subsample", type=float, default=0.02,
                   help="fraction of each split to use (default 0.02)")
   ap.add_argument("--batch", type=int, help="override batch size (16 GB card here)")
-  ap.add_argument("--epochs", type=int, default=1, help="joint epochs (default 1)")
+  ap.add_argument("--epochs", type=int, default=1, help="training epochs: run.total_epochs for a single-phase config, joint epochs for a phased one (default 1)")
+  ap.add_argument("--random-trunk", action="store_true",
+                  help="blank model.backbone_checkpoint so a config whose trunk "
+                       "is not staged here can still be measured; memory only, "
+                       "the weights are random")
   ap.add_argument("--keep", action="store_true", help="keep saved/_dryrun_<name>")
   ap.add_argument("--fit", type=int, nargs="+", metavar="BATCH",
                   help="measure at these batch sizes and fit peak vs batch, then "
@@ -238,7 +276,8 @@ def main() -> int:
   if args.fit:
     points = []
     for b in args.fit:
-      cfg, _, _ = build_cfg(cfg_path, spec, args.subsample, b, args.epochs, name)
+      cfg, _, _ = build_cfg(cfg_path, spec, args.subsample, b, args.epochs, name,
+                            args.random_trunk)
       rc, gb, _, logged, el = run_once(cfg, name)
       print(f"  batch {b:>4}: exit {rc}, peak {gb:.2f} GB, {el:.0f}s"
             f"{'' if logged else '  (no val metrics!)'}", flush=True)
@@ -250,7 +289,7 @@ def main() -> int:
     return 0 if len(points) >= 2 else 1
 
   cfg, notes, fixed = build_cfg(cfg_path, spec, args.subsample, args.batch,
-                                args.epochs, name)
+                                args.epochs, name, args.random_trunk)
   model = (cfg.get("run", {}).get("model") or {})
   batch = get(cfg, "run.dataset.train.batch_size")
   print(f"dry run: {model.get('name')} / {model.get('backbone')} "
@@ -269,7 +308,7 @@ def main() -> int:
     print(f"peak VRAM {peak_gb:.1f} GB of {LOCAL_VRAM_GB} here "
           f"({peak_gb / LOCAL_VRAM_GB * 100:.0f}%)")
     print("  One point cannot be extrapolated to another batch size: most of "
-          "this is the CUDA context, the weights and the prototype layer, none "
+          "this is the CUDA context, the weights and other fixed buffers, none "
           "of which scale with batch. Use --fit for the slope.")
   else:
     print("peak VRAM not captured (nvidia-smi saw no compute app for the pid)")

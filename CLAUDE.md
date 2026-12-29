@@ -44,7 +44,7 @@ Datasets: `bioscan1m` (506 species) and `caninv` (494 classes). Both are fixed-s
 | torch | 2.14.1+cu130, in the repo's own `.venv` (not `uv run`) |
 | host | 16 cores, 30 GB RAM |
 
-**It is faster than an A5000 but has two thirds of its memory**, so a config sized for the cluster can OOM here by design. Measured peaks with `scripts/dry_run.py`: ProtoTree resnet34 is 2.12 / 3.30 / 6.75 GB at batch 32 / 64 / 128, fitting `0.39 GB + 50.3 MiB/sample`; ProtoTree densenet161 is 8.9 GB at batch 32 and **OOMs at 14.88 GB at the cluster's own batch 64**. Halve the batch locally and judge a dry run by whether it trains, not by whether it fits. A dry run costs 20-40 s.
+**It is faster than an A5000 but has two thirds of its memory**, so a config sized for the cluster can OOM here by design. Measured peaks with `scripts/dry_run.py`: ProtoTree resnet34 is 2.5 / 3.7 / 7.3 GB at batch 32 / 64 / 128, fitting `1.3 GB + 38 MiB/sample`; ProtoTree densenet161 is 9.2 GB at batch 32 and **OOMs at the cluster's own batch 64**. **Batch sizes** has the same measurement for every trunk and family, and the caveats that make these numbers mean what they say. Halve the batch locally and judge a dry run by whether it trains, not by whether it fits. A dry run costs 20-40 s.
 
 Note `saved/backbones/` differs between the two machines: a spec whose trunk is not staged here dies in 7 s with `FileNotFoundError` on `model.pt`.
 
@@ -116,6 +116,28 @@ tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | grep -E 'Created sweep|Loading
 ```
 
 After ~20 min the wandb API should show one `running` run per sweep and zero `crashed`/`failed`.
+
+### Push memory, and what the parameterisation costs
+
+**Push does not raise peak VRAM, even though it holds a second copy of the model.** `ProtoTreeTrainer.push_eval` does `copy.deepcopy(self.model).to(self.device)` unless `push.in_place`, and **every ProtoTree config sets `in_place: false`**, so during push a whole second model sits on the card beside the training model and its three optimizers. That looks like it must be the peak. Measured, it is not:
+
+| config | batch | `in_place: true` (no copy) | `in_place: false` (copy) |
+|---|---|---|---|
+| ProtoTree resnet34 | 128 | 6.8 GB | 6.8 GB |
+| ProtoTree densenet161 | 32 | 8.9 GB | 8.9 GB |
+
+Identical to the reported precision. Push runs under `no_grad`, so the training activations and their graph are freed first, and the copy fits inside the allocator pool those left behind. The high-water mark is set during the **backward pass of training**, not during push. ProtoPNet never had the question -- it pushes in place and makes no copy.
+
+Two caveats before relying on this. It was measured on two trunks, and the margin is the size of the freed activation graph, so a config with a very large model and a very small batch -- where the copy is big relative to activations -- could still invert it; re-measure rather than assume for a new architecture. And `nvidia-smi` reports the allocator's *reserved* pool, which is a high-water mark, so this is the right instrument for the question but it cannot tell you when within the epoch the peak happened.
+
+**`log_probabilities: true` costs about 7% of peak at a large batch.** The log path allocates the `log(1 - exp(-x))` intermediate (`expm1`/`log1p`, split at log 2) and a stacked `logsumexp` at every one of the 1023 branches:
+
+| config | batch | `false` | `true` | delta |
+|---|---|---|---|---|
+| ProtoTree resnet34 | 128 | 6.8 GB | 7.3 GB | +0.5 GB |
+| ProtoTree densenet161 | 32 | 8.9 GB | 9.0 GB | +0.1 GB |
+
+It scales with batch × branches, as the arithmetic says it should. Budget for it when sizing a batch: at resnet34's 128 it is half a gigabyte, which is inside the 8% headroom `dry_run.py --fit` already reserves, but it is not free.
 
 ### Fixed: two bugs that made `log_probabilities` a different model
 
@@ -262,11 +284,121 @@ Nine more classifier backbones alongside the five resnets, chosen to sit near re
 - **VGG uses the `_bn` variants.** The classifier sweep fine-tunes the whole trunk at lr up to 3e-3 under sum-reduced CE; plain VGG is unstable there.
 - **ConvNeXt uses AdamW, not SGD.** Its spec drops `momentum` from the search (AdamW never reads it) and uses decoupled-decay-scale `weight_decay` (`0 .. 0.3`), not the SGD grid.
 - **The first ConvNeXt lr range, `1e-7 .. 2e-5`, was too low.** It was derived, not measured -- a mean-reduced fine-tuning rate divided by batch 64 -- and the first sweeps put the optimum hard against the ceiling: convnext_small_bioscan1m peaked at lr 1.84e-5 and convnext_tiny_bioscan1m at 1.80e-5, both against a 2.0e-5 bound, with accuracy rising monotonically all the way up. Derive a bound if you must, but treat the first sweep as the measurement and widen it once the best trials cluster at an edge.
-- **Batch stays 64 for all nine** so one lr range stays meaningful. Measured peak training memory: VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4, densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3 -- all inside an A5000's 24 GB.
+- **Batch stays 64 for all nine** so one lr range stays meaningful. Peak training memory at batch 64, as **live tensors** (`torch.cuda.max_memory_allocated`): VGG 7.4-8.6 GB, densenet121 7.9, densenet201 12.4, densenet161 ~14.7, convnext_tiny 6.8, convnext_small 10.8, convnext_base 14.3. These were measured on **mbarch, not on an A5000** -- see **Batch sizes**, which reproduces all of them to 0.1 GB on that card and gives the larger figure that actually decides whether a run fits.
 - `diagnose.every` is 50, not the bioscan resnet configs' 1. Diagnostics do not affect training or the sweep metric, and dumping weights/gradients/samples every epoch across 18 sweeps is pure overhead.
 - **ViT is deliberately absent.** Self-attention has no honest `conv_info()` -- after layer 1 every token sees the whole image -- so ProtoPNet's receptive field for visualization would be a fiction; its 14×14 token grid also quadruples the downstream prototype cost; and torchvision has no ViT-S, so a size-matched variant needs `timm`.
 
 Do not port ConvNeXt from `protopnext-image-genetic`. Its `create_convnext()` builds `convnext_base` whatever variant it is asked for, then loads through the private `_load_from_state_dict(ckpt, "", {}, True, [], [], [])` with empty missing/unexpected/error lists, so every key mismatch is discarded silently: asking it for `convnext_small` returns a base model with partly random weights and no complaint. `src/model/convnext.py` builds on torchvision instead.
+
+## Batch sizes
+
+Every batch size in `setup/cfg/` measured against what the hardware actually allows, on mbarch (RTX 5070 Ti, 15.4 GB usable after the desktop), one `scripts/dry_run.py --random-trunk` per point. Read the two paragraphs below before reading the table: both of them changed what the numbers mean.
+
+### Two instruments, and they differ by up to 5 GB
+
+"Peak memory" names two different quantities here, and the figures already recorded in this file are the *smaller* one:
+
+| | what it counts | measures |
+|---|---|---|
+| `torch.cuda.max_memory_allocated` | live tensors | how much the model needs |
+| **nvidia-smi, per process** (what `dry_run.py` reports) | allocator pool + CUDA context | **whether the run fits** |
+
+Measured in one process, at batch 64, 494 classes:
+
+| trunk | allocated | reserved | nvidia-smi | previously recorded |
+|---|---|---|---|---|
+| vgg13_bn | 7.41 | 12.48 | 12.79 | 7.4 |
+| vgg16_bn | 8.04 | 12.59 | 12.90 | (7.4-8.6) |
+| vgg19_bn | 8.66 | 13.02 | 13.32 | 8.6 |
+| convnext_tiny | 6.88 | 7.50 | 7.80 | 6.8 |
+| convnext_small | 10.93 | 11.61 | 11.91 | 10.8 |
+| densenet121 | 7.94 | 8.81 | 9.11 | 7.9 |
+| densenet201 | 12.42 | 13.31 | 13.62 | 12.4 |
+| resnet50 | 5.43 | 6.43 | 6.74 | - |
+
+**The last two columns settle a conflict that looked like a hardware difference and was not.** The figures under **VGG / DenseNet / ConvNeXt** were filed as A5000 numbers; they reproduce here to 0.1 GB, so they were measured on *this* card and they are `allocated`. Nothing about them was wrong except the label. The gap to the number that decides an OOM is ~1 GB on resnet/densenet/convnext but **4.7-5.4 GB on VGG**, which fragments the allocator badly -- so a VGG batch sized off the live-tensor figure is sized off a number 40% too small. Always name the instrument beside a memory figure.
+
+### Fixed: no ProtoPNet-family dry run had ever entered the joint phase
+
+`cheapen()` set `push_every: 1`, and `ProtoPNetTrainer.run` spends a joint epoch on a push *instead of* a training epoch. Every joint epoch was therefore a push, the backbone was never unfrozen, and the measured peak was the warm phase's. **ProtoPNet resnet50 at batch 64 read 1.5 GB; it is 7.0 GB.** Understated 4.7x, across the whole family including TesNet and Deformable. The tell was in the output the whole time -- 13-20 s per config against a classifier's 288 s, 3 epochs against 120.
+
+`push_every` is now 2 with `joint_epochs >= 2`, so joint epoch 1 trains and epoch 2 pushes. ProtoTree was never affected -- it pushes *in addition* to training -- and that is a claim worth checking rather than asserting, so it was re-measured too: resnet34 reads 2.2/3.6/7.3 before the fix against 2.5/3.7/7.3 after, resnet50 4.2/7.7/14.4 against 4.4/7.9/14.7. Every row agrees within 0.3 GB, which is this instrument's run-to-run spread. **The ProtoPNet, TesNet, Deformable and ProtoTree rows below are all post-fix; the classifier rows are the original pass, which was never affected** (a classifier config has no `joint_epochs` to cheapen, so those runs did the full 120 epochs). The last-only phase is still not exercised by a dry run (`last_only_epochs` is cheapened to 0), but it trains the head alone and cannot set the peak.
+
+### The measurements
+
+`cfg` is what `setup/cfg/` configures today. Datasets are collapsed: bioscan1m and caninv agree within 0.5 GB everywhere except classifier resnet152 (0.9). `MiB/sample` is the slope through the two smallest uncensored points.
+
+| family | trunk | cfg | measured peak, nvidia-smi (GB) | MiB/sample | fits 15.4 | fits 23.6 |
+|---|---|---|---|---|---|---|
+| classifier | convnext_base | 64 | 32: 9.6, 64: 15.0 OOM | - | ? | ? |
+| classifier | convnext_small | 64 | 32: 7.1, 64: 12.8, 128: 14.9 OOM | 182 | 64 | 112 |
+| classifier | convnext_tiny | 64 | 32: 4.7, 64: 7.8, 128: 14.8 | 99 | 128 | 200 |
+| classifier | densenet121 | 64 | 32: 4.8, 64: 9.1, 128: 15.0 OOM | 138 | 96 | 152 |
+| classifier | densenet161 | 64 | 32: 8.5, 64: 15.0 OOM | - | ? | ? |
+| classifier | densenet201 | 64 | 32: 7.3, 64: 13.9, 128: 14.9 OOM | 211 | 64 | 96 |
+| classifier | geneticcnn | 64 | 128: 0.4, 256: 0.5, 512: 0.6 | ~0 | >512 | >512 |
+| classifier | resnet101 | 64 | 32: 5.1, 64: 10.0, 128: 15.0 OOM | 157 | 88 | 136 |
+| classifier | resnet152 | 48 | 32: 6.8, 64: 13.7, 128: 15.0 OOM | 221 | 64 | 96 |
+| classifier | resnet18 | 64 | 32: 1.6, 64: 2.4, 128: 4.8 | 26 | >512 | >512 |
+| classifier | resnet34 | 64 | 32: 2.0, 64: 3.1, 128: 6.2 | 35 | 384 | >512 |
+| classifier | resnet50 | 64 | 32: 3.7, 64: 6.8, 128: 12.8 | 99 | 136 | 208 |
+| classifier | vgg13_bn | 64 | 32: 6.3, 64: 12.0, 128: 15.0 | 182 | 72 | 112 |
+| classifier | vgg16_bn | 64 | 32: 6.5, 64: 12.9, 128: 14.8 OOM | 205 | 64 | 104 |
+| classifier | vgg19_bn | 64 | 32: 7.0, 64: 13.3, 128: 14.8 OOM | 202 | 64 | 104 |
+| protopnet | densenet161 | 32 | 16: 4.7, 32: 8.7, 64: 15.0 OOM | 256 | 48 | 80 |
+| protopnet | geneticcnn | 64 | 16: 0.4, 32: 0.4, 64: 0.5 | ~0 | >512 | >512 |
+| protopnet | resnet101 | 16 | 16: 3.2, 32: 5.2, 64: 9.8 | 128 | 104 | 160 |
+| protopnet | resnet152 | 8 | 16: 4.2, 32: 7.0, 64: 13.2 | 179 | 72 | 112 |
+| protopnet | resnet18 | 16 | 16: 1.0, 32: 1.6, 64: 2.4 | 38 | 360 | >512 |
+| protopnet | resnet34 | 32 | 16: 1.3, 32: 2.0, 64: 3.1 | 45 | 304 | 472 |
+| protopnet | resnet50 | 32 | 16: 2.3, 32: 3.8, 64: 7.0 | 96 | 136 | 216 |
+| protopnet | vgg16_bn | 32 | 16: 3.6, 32: 6.6, 64: 12.6 | 192 | 72 | 104 |
+| tesnet | resnet50 | 32 | 16: 2.3, 32: 3.8, 64: 7.0 | 96 | 136 | 216 |
+| deformable | resnet50 | 32 | 16: 2.4, 32: 3.8, 64: 7.1 | 90 | 144 | 232 |
+| prototree | densenet161 | 64 | 32: 9.2, 64: 15.0 OOM | - | ? | ? |
+| prototree | geneticcnn | 128 | 128: 1.5, 256: 2.6, 512: 4.8 | 9 | >512 | >512 |
+| prototree | resnet101 | 64 | 32: 6.0, 64: 10.8, 128: 15.0 OOM | 154 | 80 | 128 |
+| prototree | resnet152 | 64 | 32: 7.7, 64: 14.9, 128: 15.0 OOM | - | ? | ? |
+| prototree | resnet18 | 128 | 32: 1.9, 64: 3.0, 128: 6.0 | 35 | 384 | >512 |
+| prototree | resnet34 | 128 | 32: 2.5, 64: 3.7, 128: 7.3 | 38 | 336 | >512 |
+| prototree | resnet50 | 128 | 32: 4.4, 64: 7.9, 128: 14.7 | 112 | 120 | 184 |
+| prototree | vgg16_bn | 64 | 32: 7.2, 64: 13.3, 128: 14.8 OOM | 195 | 64 | 104 |
+
+**`fits 23.6` is a projection, not a measurement**, and rests on two assumptions this card cannot test: that the curve stays linear above 15.4 GB, and that an A5000 carries the same allocator overhead. Treat it as a starting point for a dry run on the node, not as a budget. A `?` means fewer than two uncensored points -- the trunk OOMs at the second rung here, so there is no slope.
+
+Points at 14.7-15.0 GB are **capacity-limited, not demand-limited**: the allocator compresses and cuDNN picks frugal algorithms as the card fills, so the curve bends. vgg13_bn reads 6.3 / 12.0 / 15.0 at 32 / 64 / 128 and genuinely trains at 128, where the 32-to-64 slope predicts 23 GB. That is why the slope column uses only the two smallest clean points, and why a ceiling-pinned reading must never be extrapolated from.
+
+### Memory is set by the trunk and the batch; the prototype head is free
+
+At batch 64, every family on one trunk lands within a gigabyte:
+
+| trunk | classifier | ProtoPNet | ProtoTree |
+|---|---|---|---|
+| resnet18 | 2.4 | 2.4 | 3.0 |
+| resnet34 | 3.1 | 3.1 | 3.7 |
+| resnet50 | 6.8 | 7.0 | 7.9 |
+| resnet101 | 10.0 | 9.8 | 10.8 |
+| resnet152 | 13.7 | 13.2 | 14.9 |
+| vgg16_bn | 12.9 | 12.6 | 13.3 |
+| densenet161 (b=32) | 8.5 | 8.7 | 9.2 |
+
+ProtoPNet costs what the bare classifier costs; ProtoTree adds 0.4-1.2 GB for the 1023-prototype routing layer. **TesNet and Deformable are indistinguishable from ProtoPNet** -- 7.0 / 7.0 / 7.1 GB on resnet50 at batch 64 -- so neither family needs its own memory budget, and the 2x2 parts and the offset predictor cost nothing measurable. So a new config's batch can be read off its trunk's row; only a new *trunk* needs measuring.
+
+### The ProtoPNet batch sizes are arbitrary, and several are far too small
+
+| trunk | cfg batch | fits on an A5000 (projected) |
+|---|---|---|
+| resnet152 | **8** | ~112 |
+| resnet101 | **16** | ~160 |
+| resnet18 | **16** | >512 |
+| resnet34 | 32 | ~472 |
+| resnet50 | 32 | ~216 |
+| vgg16_bn | 32 | ~104 |
+| densenet161 | 32 | ~80 |
+
+Nothing in the configs explains the ordering -- resnet18 runs at half resnet34's batch while needing a third of the memory, and resnet152 runs at 8 where its own measurement says a hundred-odd fits. **This is confirmed, not suspected**, and it is the finding this file previously carried as an open question about resnet18-at-16 versus resnet50-at-32; the r152 and r101 cases are much larger than that one.
+
+**Raising them does not require touching the learning rates.** The reduction trap recorded under **ResNet** -- sum-reduced `CrossEntropy`, so the gradient scales with batch and an lr range is only valid at one batch size -- is a *classifier* property. `SupervisedTrainer` builds its loss with `init_loss`, whose `CrossEntropy` defaults to `reduction='sum'`; `ProtoPNetTrainer` calls `torch.nn.functional.cross_entropy` directly, which is mean-reduced, and TesNet and Deformable inherit that call. So the ProtoPNet-family lr ranges are batch-independent and a larger batch changes gradient noise and wall clock, not scale. It does make the result a different draw, so a raised batch is a re-run, not a continuation.
 
 ## Staging backbones
 
