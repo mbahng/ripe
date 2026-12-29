@@ -136,6 +136,85 @@ After ~20 min the wandb API should show one `running` run per sweep and zero `cr
 - ~2–3 h/trial depending on prototypes per class.
 - The resnet152 sweeps abandon heavily. The cause is `joint.backbone.lr`: every survivor was ≤1.33e-5, every abandoned trial 1.84e-5–4.97e-5, and r152 also starts slower than r50 (median epoch-8 0.55–0.59 vs 0.76–0.80). It is the search range, not a bug.
 
+### TesNet and Deformable ProtoPNet (ported 2026-12-28)
+
+Two more families from `../protopnext-image-genetic`, both wired the normal way -- a config under `setup/cfg/<family>/`, a model in `src/model/`, loss terms in `src/loss/regularization.py`, a `Trainer` subclass dispatched from `Trainer.__new__` -- rather than as a top-level driver script the way ALP and CAL were. `docs/references.md` records which reference files each came from; the `port-protopnet-model` skill records the procedure.
+
+**Both are equivalent to the reference on the whole forward pass, and the checks prove it by running the reference's own modules.** `scripts/check_tesnet_equivalence.py` (12 checks) and `scripts/check_deformable_equivalence.py` (14 checks) build both arms from one seed with weights copied across, compare add-on output, prototype activations, every loss term and the logits, and both were verified to *fail* when a deviation is reintroduced -- dropping the `1 + 1e-5` (caught at 8.8e-6) and dropping the `(row, col) -> (x, y)` flip in `grid_sample` (caught at 0.498). Run them before touching either family; they need no backbone, dataset or GPU and take about a second.
+
+| | TesNet | Deformable |
+|---|---|---|
+| what changes vs ProtoPNet | activation + two loss terms, no new layer | spatial prototypes, offset predictor, a fourth phase, one loss term |
+| activation | reference cosine, `relu(cos)/(1+1e-5)` | same |
+| `max_distance` | **1.0**, not 2.0 | **1.0**, not 2.0 |
+| prototypes | `[P, 128, 1, 1]` | `[P, 128, 2, 2]` -- ph x pw *parts* |
+| extra loss | `orthogonality`, `grassmannian_orthogonality` | `offset_l2` |
+| phases | warm / joint / last-only | warm / **warm_pre_offset** / joint / last-only |
+| optimizers | 3 | **4** |
+
+**`max_distance` is 1.0 for both.** The ReLU puts the similarity in [0, 1), so `1 - similarity` is in (0, 1]. The cluster and separation costs invert a masked minimum against that bound; leaving it at ProtoPNet's 2.0 offsets both costs by a constant -- harmless to the gradient, wrong in the logs, and wrong in any comparison against a ProtoPNet row.
+
+**The cosine is not the one `ProtoPNet.distances` computes**, and a family built with the reference's `lookup_activation("cosine")` must not be given it. `src/model/activations.py` holds the shared implementation; `ProtoTree.prototype_activations` is a second, inlined copy, kept because cluster sweeps depend on that file byte for byte, and the TesNet check pins the two together. Measured gap against `ProtoPNet.distances`' similarity: **0.94 overall** (the missing ReLU, on negative cosines) and **6.8e-5 where the reference is positive** (the epsilon placement and the `1 + 1e-5`).
+
+**Deformable's prototypes have spatial extent but the comparison is still 1x1.** The parts are gathered by `grid_sample` at predicted locations, concatenated along the channel axis into one `D x ph x pw` vector, and compared against the prototype flattened the same way. That is why the family fits ProtoPNet's machinery at all. `push_patch_dim` and `unflatten_push_patch` are the two hooks that let `push` stay shared; the equivalence check asserts the round trip *and* that a pushed prototype scores the exact cosine its own patch implies (0.999944, not 1 -- the asymmetric epsilon), because inverting the reshape is necessary but not sufficient: a part-order mismatch inverts cleanly and still pairs each part with the wrong location.
+
+#### Three reference defects, reproduced or refused on purpose
+
+- **`OrthogonalityLoss` does not group by class.** It reshapes to `(num_prototypes_per_class, num_classes, ...)` where prototypes are laid out class-major (`j // per_class` is the class, which is what `prototype_class_identity` encodes and what push assumes), so its group k holds flat indices `{i*num_classes + k}` -- prototypes of *different* classes. `GrassmannianOrthogonalityLoss`, in the same reference file, reshapes the other way, so TesNet's two terms disagree with each other about the layout. Measured on one prototype tensor: **2.4807 the reference's way, 3.7670 grouped by class.** `run.loss.orthogonality_class_major` defaults to `false`, which reproduces the reference; `true` is the grouping the name claims and does **not** reproduce its runs.
+- **`OffsetL2Cost` is fed a quantity that is not the offsets.** `_offsets_to_sample_locs` adds the latent grid index and divides by `H-1` **in place**, through a view that aliases the predictor's output, so what reaches the cost is a normalized sample *position*, minimised at the grid's top-left corner. Measured: the received tensor differs from the raw offsets by up to 3.39.
+- **The offset-bias initialiser strides by the prototype height** where row-major indexing needs the width, so for `ph != pw` two parts share a bias slot. Square prototypes -- (2,2) and (3,3), the only shapes the reference itself uses -- are unaffected, so `src/model/deformable.py` refuses non-square with an explanatory error rather than reproducing the aliasing.
+
+#### The one default that is deliberately not the reference's
+
+**`offset_l2_target: deviation`.** Neither quantity the reference offers regularizes the deformation; both relocate the parts. The predictor's bias *is* the rigid grid (+-1 for a 2x2 at dilation 2), so penalizing the raw output drives it to zero, which puts every part on the **same centre** -- a 2x2 prototype degenerates into four copies of one vector. Measured in a 30% subsample run: the per-sample offset norm fell **19.799 -> 0.15** as soon as joint training released the offsets, *while validation accuracy rose*. That is why the term is logged every epoch: the failure makes the model a working ProtoPNet, so no accuracy metric can see it.
+
+| `offset_l2_target` | penalizes | minimised by |
+|---|---|---|
+| **`deviation`** (default) | predictor output - rigid grid; **exactly 0 at init** | no deformation |
+| `raw` | predictor output | every part on one centre |
+| `reference` | the tensor the reference's cost receives | the grid's top-left corner |
+
+#### The Grassmannian term needed rewriting to fit
+
+At 506 classes it cost **12.4 GB of peak VRAM against ProtoPNet's 3.8 GB at the same batch** (resnet50, batch 32), and the reference's `mini_batch_size` does not fix that -- autograd retains every block's difference tensor, so the total retained is the same `K^2/2 x D^2` however the loop is chunked:
+
+| method | `mini_batch_size` | peak (K=506, D=128, incl. backward) |
+|---|---|---|
+| `pairwise` (the reference's) | 32 | 8.46 GB |
+| `pairwise` | 64 | 9.27 GB |
+| `pairwise` | 128 | 11.65 GB |
+| `pairwise` | None | **OOM** |
+| **`gram`** (default here) | n/a | **0.16 GB** |
+
+`gram` reaches the same Frobenius distances through `||A-B||^2 = ||A||^2 + ||B||^2 - 2<A,B>`, so it never builds a difference tensor: one `(K, K)` Gram matrix instead of a `(K, K, D^2)` one. Identical values, gradients agreeing to 1e-6 relative, both asserted in the check. Masked entries are set to 1 *before* the square root, because the diagonal is exactly zero and `sqrt'(0)` is infinite -- masking afterwards backpropagates `0 x inf = NaN`. TesNet is back to 3.8 GB -- to the *same* figure as ProtoPNet on the same trunk and batch, which is the right target: the term should cost nothing.
+
+#### Measured: both families train, and the offset fix is worth ~9 test points
+
+Four short local runs on `resnet50` trunks, 30% subsample, 2 warm + (2 warm_pre_offset) + 8 joint + 2 last-only epochs, batch 32. Not tuned and not comparable to the registry's full-budget numbers -- the question is only whether each family learns and whether the loss terms behave.
+
+| family | dataset | best val | final val | final test | train CE |
+|---|---|---|---|---|---|
+| TesNet | bioscan1m | 0.4685 | 0.4678 | 0.4885 | 6.23 -> 1.84 |
+| TesNet | caninv | 0.4203 | 0.3357 | 0.3500 | 6.20 -> 2.35 |
+| **Deformable** | bioscan1m | **0.5611** | 0.5520 | **0.5768** | 6.23 -> 1.52 |
+| **Deformable** | caninv | **0.4844** | 0.4272 | **0.4385** | 6.20 -> 1.93 |
+
+Chance is 0.00198 (506 classes) and 0.00202 (494), so every run is 170-290x chance within a few epochs. **Read best-val against final-test as different epochs, not as a generalization gap** -- final val and final test agree within a point everywhere, which is the caveat **The model registry** states for every row in this file.
+
+The `offset_l2_target` correction, same configs, same seed, nothing else changed:
+
+| target | offset norm after joint | bioscan val / test | caninv val / test |
+|---|---|---|---|
+| `raw` (parts collapse to one centre) | 19.799 -> **0.15** | 0.5405 / 0.4881 | 0.4205 / 0.3519 |
+| **`deviation`** | **0.000 -> 0.007-0.02** | **0.5611 / 0.5768** | **0.4844 / 0.4385** |
+
+**+8.9 and +8.7 test points**, with train CE falling further too (2.55 -> 1.52 and 3.11 -> 1.93). Under `deviation` the term reads exactly 0.0000 through warm and warm_pre_offset, which is the check that the offsets really are frozen in those phases, then settles around 0.01 -- the parts deform slightly off the rigid grid instead of piling onto its centre.
+
+Two behaviours in the logs that are correct and look alarming:
+
+- **The orthogonality terms spike at exactly the push epochs** (TesNet: 0.70 -> 588 at the epoch-6 push). Push replaces prototypes with real latent patches, which are not orthogonal to each other. It recovers over the following epochs.
+- **Both regularizers freeze during last-only**, reading identical values for the final epochs, because the prototypes no longer move. A constant there is the expected signature, not a stuck run.
+
 ### ProtoTree (`setup/sweep/prototree_resnet<N>_<dataset>.yml`)
 
 - Sweep metric: `postpush_val.hard_balanced_accuracy`; convergence and abandon both key off `val.hard_balanced_accuracy`. **Always report hard-routed balanced accuracy** for ProtoTree — soft numbers are not comparable and are not what the model is for.

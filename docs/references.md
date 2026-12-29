@@ -36,6 +36,25 @@ Mostly §S1, the proof of **Theorem 2.1**: the bound on how much accuracy the pr
 
 Worth having when arguing that a push is safe; not needed for day-to-day work.
 
+## `../protopnext-image-genetic` — what we ported out of it, and when
+
+The reference implementation ProtoPNeXt descends from. `CLAUDE.md` records the audits of its ALP and CAL code; this section records the *ports*: which of its model families now exist here, from which files, at which commit, and how the equivalence was established.
+
+Every port follows the `port-protopnet-model` skill, so each one has a committed check that runs the reference's own modules side by side with ours. The reference's leaf modules (`activations`, `losses`, `prototype_layers`, `embedding`, `prediction_heads`) import directly in this repo's `.venv` with the checkout on `sys.path`; `protopnet.models.*` and `protopnet.train.*` do not, because they pull in `torchmetrics`. That is why every comparison is at component granularity and stops at the latent map — the trunk is the same torchvision code on both sides, so including it would test torchvision.
+
+| family | ported from (commit `6a08b99`) | here | check |
+|---|---|---|---|
+| **TesNet** | `train_tesnet.py`, `models/vanilla_protopnet.py`, `losses.{OrthogonalityLoss,GrassmannianOrthogonalityLoss}` | `src/model/tesnet.py`, `src/trainer/tesnet.py` | `scripts/check_tesnet_equivalence.py` |
+| **Deformable ProtoPNet** | `train_deformable.py`, `models/deformable_protopnet.py`, `prototype_layers.DeformablePrototypeLayer`, `activations.ConvolutionalSharedOffsetPred`, `losses.OffsetL2Cost` | `src/model/deformable.py`, `src/trainer/deformable.py` | `scripts/check_deformable_equivalence.py` |
+
+Both were ported on 2026-12-28. Both checks compare the whole forward pass — add-on output, prototype activations and logits — against the reference stack with weights copied across, and both come out at or below float noise (logits `0.0` for TesNet, `1.2e-7` for deformable). Both were verified to *fail* when a deviation is reintroduced.
+
+**Which defaults a ported number came from.** Every reference entrypoint declares each hyperparameter twice, as a `@click.option` and as a signature default, and they disagree; click wins for a CLI run and the signature wins for the `run(**params)` path the reference's own sweep drivers use. `.claude/skills/port-protopnet-model/scripts/reference_defaults.py` resolves this per entrypoint. The conflict counts at `6a08b99` are TesNet 3, ST-ProtoPNet 5, Deformable 5, ProtoTree 7, multi-ProtoTree 8. Both ports here take the **signature** path, which is the one the published numbers came through, except for `num_addon_layers` on deformable (CLI 1 rather than signature 0, because 0 removes the sigmoid and leaves the latent map unbounded) — recorded in each config next to the value.
+
+**Three reference defects found by the checks**, all reproduced-or-refused deliberately rather than silently inherited; details in `CLAUDE.md` under **TesNet and Deformable ProtoPNet**.
+
+**Still unported:** ST-ProtoPNet (`train_support_trivial.py`, `models/st_protopnet.py`) — two prototype banks over a shared trunk, plus `ClosenessLoss` and `DiscriminationLoss`. `.claude/skills/port-protopnet-model/references/families.md` costs it out.
+
 ## `gate_experiment.py` — the learned-deferral-gate probe
 
 Not a driver, a one-off probe, kept because its **negative result is load-bearing**. It fits a small gate on richer per-sample state than a single confidence scalar — which leaf a sample reaches and that leaf's *known* validation accuracy, the routing margins along its path, and the usual posterior summaries — trained on val, evaluated on test.

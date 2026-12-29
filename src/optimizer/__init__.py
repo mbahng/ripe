@@ -95,6 +95,21 @@ def init_optimizer(cfg_optim: dict, model: nn.Module):
     case _: 
       raise Exception("Optimizer not defined")
 
+  # Deformable ProtoPNet trains an offset predictor during joint, and only during
+  # joint -- the warm stages keep the parts on the rigid grid. The group is appended
+  # rather than interleaved so the existing families' param_group order, which the
+  # scheduler prints and the checkpoints carry, does not move.
+  joint_offset_group = []
+  if (offset_spec := cfg_optim["joint"].get("offset")) is not None:
+    if not hasattr(model, "offset_predictor"):
+      raise ValueError("optimizer.joint.offset is set but the model has no "
+                       "offset_predictor; only the deformable family has one.")
+    joint_offset_group = [{
+      'params': list(model.offset_predictor.parameters()),
+      'lr': float(offset_spec["lr"]),
+      'weight_decay': float(offset_spec.get("weight_decay", 0.0)),
+    }]
+
   match cfg_optim["joint"]["name"]: 
     case "adam":
       joint_optimizer = torch.optim.Adam([
@@ -112,10 +127,11 @@ def init_optimizer(cfg_optim: dict, model: nn.Module):
             'params': model.prototype_vectors, 
             'lr': float(cfg_optim["joint"]["prototype"]["lr"]), 
           },
+          *joint_offset_group,
       ])
     case "adamw":
       joint_optimizer = torch.optim.AdamW(
-        _adamw_groups(model, cfg_optim["joint"], with_backbone=True),
+        _adamw_groups(model, cfg_optim["joint"], with_backbone=True) + joint_offset_group,
         eps=float(cfg_optim["joint"].get("eps", 1e-8)),
         weight_decay=float(cfg_optim["joint"].get("weight_decay", 0.0)))
     case _: 
@@ -141,6 +157,32 @@ def init_optimizer(cfg_optim: dict, model: nn.Module):
     case _:
       raise Exception("Optimizer not defined")
 
+  # An optional extra pre-joint stage (Deformable ProtoPNet's warm_pre_offset: the
+  # whole model except the offsets). Present only when the config declares it, so
+  # every other family still gets exactly three optimizers and the checkpoint layout
+  # Config._prepare_cfg_from_checkpoint enumerates is unchanged.
+  warm_pre_offset_optimizer = None
+  if (wpo := cfg_optim.get("warm_pre_offset")) is not None:
+    groups = [
+      {'params': model.backbone.parameters(), 'lr': float(wpo["backbone"]["lr"]),
+       'weight_decay': float(wpo["backbone"].get("weight_decay", 0.0))},
+      {'params': model.add_on_layers.parameters(), 'lr': float(wpo["addon"]["lr"]),
+       'weight_decay': float(wpo["addon"].get("weight_decay", 0.0))},
+      {'params': model.prototype_vectors, 'lr': float(wpo["prototype"]["lr"])},
+      {'params': model.last_layer.parameters(), 'lr': float(wpo["last_layer"]["lr"])},
+    ]
+    match wpo["name"]:
+      case "adam":
+        warm_pre_offset_optimizer = torch.optim.Adam(groups)
+      case "adamw":
+        warm_pre_offset_optimizer = torch.optim.AdamW(
+          groups, eps=float(wpo.get("eps", 1e-8)),
+          weight_decay=float(wpo.get("weight_decay", 0.0)))
+      case _:
+        raise Exception("Optimizer not defined")
+    if ckpt_path := wpo.get("checkpoint"):
+      warm_pre_offset_optimizer.load_state_dict(torch.load(ckpt_path))
+
   if ckpt_path := cfg_optim["warm"]["checkpoint"]:
     warm_optimizer.load_state_dict(torch.load(ckpt_path))
 
@@ -150,4 +192,6 @@ def init_optimizer(cfg_optim: dict, model: nn.Module):
   if ckpt_path := cfg_optim["last_layer"]["checkpoint"]: 
     last_layer_optimizer.load_state_dict(torch.load(ckpt_path))
 
+  if warm_pre_offset_optimizer is not None:
+    return warm_optimizer, warm_pre_offset_optimizer, joint_optimizer, last_layer_optimizer
   return warm_optimizer, joint_optimizer, last_layer_optimizer

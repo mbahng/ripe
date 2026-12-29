@@ -1,0 +1,152 @@
+name: ''
+seed: 0
+n_gpus: 1
+run:
+  dataset:
+    name: bioscan1m
+    shape:
+    - 224
+    - 224
+    min_samples: 27
+    rank: species
+    normalize:
+      mean:
+      - 0.485
+      - 0.456
+      - 0.406
+      std:
+      - 0.229
+      - 0.224
+      - 0.225
+    augmentation:
+      crop: 1
+      hflip: 0.5
+      vflip: 0.5
+      rotation: 180
+      color_jitter: 0.0
+    balance: true
+    split:
+    - 0.6
+    - 0.2
+    - 0.2
+    train:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 12
+      pin_memory: true
+      persistent_workers: true
+      shuffle: true
+    push:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      pin_memory: true
+      persistent_workers: true
+      shuffle: false
+    val:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+    test:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+  epoch: 0
+  warm_epochs: 3
+  joint_epochs: 50
+  push_every: 10
+  last_only_epochs: 10
+  model:
+    name: tesnet
+    checkpoint: ''
+    backbone_checkpoint: saved/backbones/bioscan1m_resnet50/model.pt
+    backbone: resnet50
+    img_size: 224
+    prototype_shape:
+    - 2530
+    - 128
+    - 1
+    - 1
+    num_classes: 506
+    # Reference TesNet's signature default. Its CLI default is 1 (Conv+Sigmoid); 2 is
+    # Conv-ReLU-Conv-Sigmoid, which is also what every ProtoPNet config here uses, so
+    # this is the comparable choice as well as the reference's own.
+    num_addon_layers: 2
+  loss:
+    name: ce
+    ce: 1.0
+    cluster: 0.8
+    separation: -0.08
+    l1: 0.01
+    label_smoothing: 0.1
+    # TesNet's two additions. orthogonality is the reference value; grassmannian MUST
+    # stay <= 0 (the term is minimised by *aligned* class subspaces, so a positive
+    # coefficient collapses them) and the trainer refuses a positive one.
+    orthogonality: 0.01
+    grassmannian_orthogonality: -1.0e-6
+    # gram computes the same Frobenius distances through
+    # ||A-B||^2 = ||A||^2 + ||B||^2 - 2<A,B>, so it never builds a difference tensor:
+    # measured 0.16 GB against 8.46 GB for the reference's pairwise method at this
+    # class count, with identical values and gradients agreeing to 1e-6 relative.
+    # pairwise is kept only for the equivalence check; its mini_batch_size does NOT
+    # bound its memory, because autograd retains every block.
+    grassmannian_method: gram
+    grassmannian_mini_batch: 32
+    # false reproduces the reference's grouping, which reshapes (per_class, classes)
+    # where prototypes are laid out class-major, so its groups are not classes. true is
+    # the grouping the term's name claims; it changes the number, so a run with it is
+    # not reproducing the reference. See src/loss/regularization.py.
+    orthogonality_class_major: false
+  optimizer:
+    warm:
+      name: adam
+      checkpoint: ''
+      addon:
+        lr: 0.003
+        weight_decay: 0.001
+      prototype:
+        lr: 0.003
+    joint:
+      name: adam
+      checkpoint: ''
+      backbone:
+        lr: 0.0001
+        weight_decay: 0.01
+      addon:
+        lr: 0.003
+        weight_decay: 0.01
+      prototype:
+        lr: 0.003
+      scheduler:
+        name: plateau
+        metric: val.balanced_accuracy
+        factor: 0.5
+        patience: 10
+        threshold: 0.01
+        threshold_mode: abs
+        cooldown: 10
+        min_lr: 1.0e-08
+    last_layer:
+      name: adam
+      checkpoint: ''
+      lr: 0.0001
+log:
+  savedir: ''
+  track:
+    every: 1
+  checkpoint:
+    every: 50
+    model: true
+    optimizer: false
+  diagnose:
+    every: 50
+    weights: true
+    gradients: true
+  wandb:
+    enabled: false
+    entity: bahngmc-duke-university
+    project: ripe-overfit-sweep

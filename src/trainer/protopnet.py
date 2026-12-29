@@ -78,7 +78,17 @@ class ProtoPNetTrainer(Trainer):
     self.visualized = sorted(self.visualized.tolist())
 
     self.loss = init_loss(loss_cfg)
-    self.warm_optimizer, self.joint_optimizer, self.last_optimizer = init_optimizer(optimizer_cfg, self.model)
+    # Three optimizers for the warm / joint / last-only phases, or four when the config
+    # declares an extra pre-joint stage (Deformable ProtoPNet's warm_pre_offset). Both
+    # shapes are unpacked here rather than in the subclass, because this constructor
+    # runs first and would otherwise fail before the subclass could look.
+    optimizers = init_optimizer(optimizer_cfg, self.model)
+    self.warm_pre_offset_optimizer = None
+    if len(optimizers) == 4:
+      (self.warm_optimizer, self.warm_pre_offset_optimizer,
+       self.joint_optimizer, self.last_optimizer) = optimizers
+    else:
+      self.warm_optimizer, self.joint_optimizer, self.last_optimizer = optimizers
 
     self.epoch = epoch
     self.warm_epochs = kwargs["warm_epochs"] 

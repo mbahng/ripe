@@ -115,6 +115,8 @@ class Trainer:
     from .supervised import SupervisedTrainer 
     from .protopnet import ProtoPNetTrainer 
     from .prototree import ProtoTreeTrainer 
+    from .tesnet import TesNetTrainer
+    from .deformable import DeformableTrainer
 
     model_name = kwargs["model_cfg"]["name"]
 
@@ -126,6 +128,10 @@ class Trainer:
       return super().__new__(SupervisedTrainer) # type: ignore
     elif model_name == "protopnet": 
       return super().__new__(ProtoPNetTrainer) # type: ignore
+    elif model_name == "tesnet":
+      return super().__new__(TesNetTrainer) # type: ignore
+    elif model_name == "deformable_protopnet":
+      return super().__new__(DeformableTrainer) # type: ignore
     elif model_name == "prototree": 
       return super().__new__(ProtoTreeTrainer) # type: ignore
 

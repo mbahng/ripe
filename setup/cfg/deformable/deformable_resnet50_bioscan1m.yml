@@ -1,0 +1,174 @@
+name: ''
+seed: 0
+n_gpus: 1
+run:
+  dataset:
+    name: bioscan1m
+    shape:
+    - 224
+    - 224
+    min_samples: 27
+    rank: species
+    normalize:
+      mean:
+      - 0.485
+      - 0.456
+      - 0.406
+      std:
+      - 0.229
+      - 0.224
+      - 0.225
+    augmentation:
+      crop: 1
+      hflip: 0.5
+      vflip: 0.5
+      rotation: 180
+      color_jitter: 0.0
+    balance: true
+    split:
+    - 0.6
+    - 0.2
+    - 0.2
+    train:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 12
+      pin_memory: true
+      persistent_workers: true
+      shuffle: true
+    push:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      pin_memory: true
+      persistent_workers: true
+      shuffle: false
+    val:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+    test:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+  epoch: 0
+  warm_epochs: 3
+  # The phase the reference inserts between warm and joint: trunk, add-on, prototypes
+  # and head train while the offset predictor stays frozen, so the rigid model works
+  # before any prototypical part is allowed to move off the grid.
+  warm_pre_offset_epochs: 5
+  joint_epochs: 50
+  push_every: 10
+  last_only_epochs: 10
+  model:
+    name: deformable_protopnet
+    checkpoint: ''
+    backbone_checkpoint: saved/backbones/bioscan1m_resnet50/model.pt
+    backbone: resnet50
+    img_size: 224
+    prototype_shape:
+    - 2530
+    - 128
+    - 2
+    - 2
+    num_classes: 506
+    # 2x2 is the reference's verify path; its signature default is 3x3, which is 9
+    # parts per prototype and 9x the grid_sample work. Square only -- the reference's
+    # bias initialiser strides by the prototype height, so non-square aliases two parts
+    # onto one bias slot, and src/model/deformable.py refuses it.
+    prototype_dilation: 2
+    # Reference CLI default. Its signature default is 0, which for a 2048-wide trunk is
+    # a bare 1x1 conv with **no sigmoid** -- an unbounded latent map, where the ReLU'd
+    # cosine zeroes a large fraction of activations. 1 keeps the map in [0, 1].
+    num_addon_layers: 1
+  loss:
+    name: ce
+    ce: 1.0
+    cluster: 0.8
+    separation: -0.08
+    l1: 0.01
+    label_smoothing: 0.1
+    # Reference value. `offset_l2_target` picks what it penalises, and this is the one
+    # knob here whose default is NOT the reference's, because both reference options
+    # relocate the prototypical parts instead of regularising them:
+    #   deviation - the predictor's output minus the rigid grid. Zero at init, grows
+    #               only with real deformation. The quantity the method means.
+    #   raw       - the predictor's output. Its bias IS the rigid grid, so driving the
+    #               norm to zero puts every part on the same centre: measured collapse
+    #               from 19.799 to 0.15 in a 30% subsample run, with accuracy RISING,
+    #               which is why the term is logged every epoch.
+    #   reference - the tensor the reference's own OffsetL2Cost receives, after its
+    #               layer mutates the offsets in place through an aliasing view.
+    #               Minimised at the latent grid's top-left corner. Bug-compatible only.
+    offset_l2: 0.8
+    offset_l2_target: deviation
+  optimizer:
+    warm:
+      name: adam
+      checkpoint: ''
+      addon:
+        lr: 0.003
+        weight_decay: 0.001
+      prototype:
+        lr: 0.003
+    warm_pre_offset:
+      name: adam
+      checkpoint: ''
+      backbone:
+        lr: 0.0001
+        weight_decay: 0.001
+      addon:
+        lr: 0.003
+        weight_decay: 0.001
+      prototype:
+        lr: 0.003
+      last_layer:
+        lr: 0.0001
+    joint:
+      name: adam
+      checkpoint: ''
+      backbone:
+        lr: 0.0001
+        weight_decay: 0.01
+      # Trained only during joint, and only this family has one.
+      offset:
+        lr: 0.0001
+        weight_decay: 0.0
+      addon:
+        lr: 0.003
+        weight_decay: 0.01
+      prototype:
+        lr: 0.003
+      scheduler:
+        name: plateau
+        metric: val.balanced_accuracy
+        factor: 0.5
+        patience: 10
+        threshold: 0.01
+        threshold_mode: abs
+        cooldown: 10
+        min_lr: 1.0e-08
+    last_layer:
+      name: adam
+      checkpoint: ''
+      lr: 0.0001
+log:
+  savedir: ''
+  track:
+    every: 1
+  checkpoint:
+    every: 50
+    model: true
+    optimizer: false
+  diagnose:
+    every: 50
+    weights: true
+    gradients: true
+  wandb:
+    enabled: false
+    entity: bahngmc-duke-university
+    project: ripe-overfit-sweep

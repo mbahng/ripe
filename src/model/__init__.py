@@ -6,6 +6,8 @@ from .vgg import *
 from .densenet import *
 from .convnext import *
 from .protopnet import *
+from .tesnet import *
+from .deformable import *
 from .prototree import *
 from .geneticcnn import *
 from torch.nn import Module
@@ -61,6 +63,12 @@ def init_model(cfg_model: dict) -> Module:
     case "protopnet": 
       print("Loading Model: ProtoPNet")
       model = ProtoPNet(**args)
+    case "tesnet":
+      print("Loading Model: TesNet")
+      model = TesNet(**args)
+    case "deformable_protopnet":
+      print("Loading Model: Deformable ProtoPNet")
+      model = DeformableProtoPNet(**args)
     case "geneticcnn": 
       print("Loading Model: Genetic CNN")
       model = GeneticCNN2D(**args)
