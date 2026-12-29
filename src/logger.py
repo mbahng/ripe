@@ -157,10 +157,12 @@ class Logger:
       if self.checkpoint.get("model"): 
         torch.save(model.state_dict(), os.path.join(epoch_save_dir, "model.pt")) 
       if self.checkpoint.get("optimizer"): 
-        if isinstance(trainer, SupervisedTrainer): 
+        # any trainer driven by a single torch optimizer saves it the same way; one with
+        # several optimizers (e.g. a GAN) must say how they are saved before this is enabled
+        if isinstance(getattr(trainer, "optimizer", None), torch.optim.Optimizer): 
           torch.save(trainer.optimizer.state_dict(), os.path.join(epoch_save_dir, "optimizer.pt")) 
         else: 
-          raise ValueError("Not a valid trainer instance for saving optimizer.")
+          raise ValueError(f"{type(trainer).__name__} has no single torch optimizer to checkpoint; set log.checkpoint.optimizer: False or save it explicitly.")
 
     # diagnosing (weights, gradients, visualizations), i.e. save on wandb 
     if trainer.epoch % self.diagnose["every"] == 0: 
