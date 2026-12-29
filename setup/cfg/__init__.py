@@ -75,7 +75,8 @@ class Config:
           dirs.append(f) 
     final_ep_dir = sorted(dirs)[-1]
     self["run"]["model"]["checkpoint"] = f"saved/{self['name']}/{final_ep_dir}/model.pt"
-    self["run"]["optimizer"]["checkpoint"] = f"saved/{self['name']}/{final_ep_dir}/optimizer.pt"
+    # init_optimizer reads the checkpoint from the "all" block, so that is where it has to go
+    self["run"]["optimizer"]["all"]["checkpoint"] = f"saved/{self['name']}/{final_ep_dir}/optimizer.pt"
     self["run"]["epoch"] = int(final_ep_dir)
 
   def post_init_override(self): 
