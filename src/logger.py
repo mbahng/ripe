@@ -12,12 +12,18 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 def _histogram(tensor, num_bins=64, eps=1e-8):
-  """wandb.Histogram that survives collapsed (near-constant) tensors, e.g. under huge weight decay."""
-  arr = tensor.detach().float().cpu().numpy().ravel()
+  """wandb.Histogram that survives collapsed (constant) tensors, e.g. under huge weight decay or a BatchNorm weight at its init of 1.
+
+  The range is computed in float64 and widened only when it is degenerate. Padding a float32 array by a fixed eps does not work: 1.0 - 1e-8 rounds back to 1.0 in float32, so a tensor of ones still gave a zero-width range and np.histogram raised.
+  """
+  arr = tensor.detach().double().cpu().numpy().ravel()
   arr = arr[np.isfinite(arr)]
   if arr.size == 0:
     return None
-  lo, hi = arr.min() - eps, arr.max() + eps
+  lo, hi = arr.min(), arr.max()
+  if lo == hi:
+    pad = max(abs(lo) * 1e-6, eps)
+    lo, hi = lo - pad, hi + pad
   return wandb.Histogram(np_histogram=np.histogram(arr, bins=num_bins, range=(lo, hi))) # type: ignore
 
 class Logger: 
