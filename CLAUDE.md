@@ -117,6 +117,27 @@ tmux capture-pane -p -t pt_bio50 | tr '\r' '\n' | grep -E 'Created sweep|Loading
 
 After ~20 min the wandb API should show one `running` run per sweep and zero `crashed`/`failed`.
 
+### Fixed: two bugs that made `log_probabilities` a different model
+
+`Branch.forward` picks a child by thresholding the branch's routing probability at 0.5, but it published `ps` in whatever units the internal parameterisation used. Under `log_probabilities: true` that is log s_n, and since the activation is strictly below 1 (the `1 + 1e-5` denominator), log s_n < 0 < 0.5 for **every** input: the test never fired and every sample hard-routed left into the single leftmost leaf. Soft routing was unaffected, which is exactly what made it invisible -- the only number it destroyed is the only one a ProtoTree is scored on.
+
+Measured before the fix, on a one-branch tree at similarity 0.90, which must go right:
+
+| `log_probabilities` | published ps | child reached |
+|---|---|---|
+| `false` | 0.9000 | right ✓ |
+| `true` | −0.1054 | **left ✗** |
+
+**The fix is to publish the routing probability in probability units in both parameterisations** and keep the log form only for the mixture arithmetic, rather than to special-case the threshold. Three consumers compare `info["ps"]` against 0.5 or against 1 − p -- the threshold itself, `hard_routing_leaves`, and the path-certainty statistic in `prototree_variants.py` -- and all three were wrong in the same way for the same reason, so normalising at the source fixes them together and stops the next consumer from inheriting it.
+
+`scripts/check_hard_routing.py` pins it: a branch routes right exactly when its similarity exceeds 0.5, `forward(hard_routing=True)` agrees with `hard_routing_leaves`, and both parameterisations reach the same leaf. It builds the `Branch`/`Leaf` nodes directly, so it needs no backbone, dataset or GPU and runs in about a second. Checked against the unfixed code, where all four cases fail and every one collapses to the leftmost leaf.
+
+**No recorded result changes.** Every `setup/cfg/prototree/*.yml` sets `log_probabilities: false` and the constructor defaults to false, so the live path was always the probability parameterisation, where `p_right` is `ps` and the code is byte-for-byte equivalent to before. Re-verified end to end after the change: the r34 ProtoTree dry run still trains and still peaks at 2.1 GB at batch 32, matching the number in **The local machine**.
+
+**Second bug, same flag: the root's path probability was off by a factor of e.** `Branch.forward` seeded the root's arrival probability with 1 in both modes, but in log space certainty is log 1 = 0. `pa` accumulates additively there, so every node inherited a +1 offset and `exp(pa)` came out e = 2.718 times the true path probability. The soft logits absorb it -- an additive constant on every leaf cancels out of the NLL and the argmax -- which is why it was invisible. But `batch_derivative_free_update` **exponentiates** `pa`, so every leaf update was e times too large, and the accumulated counts go through a softmax, where a scale factor does not cancel. The fitted leaves came out sharper. Measured on a depth-3 tree, the same leaf fits `[0.200, 0.330, 0.216, 0.254]` with the correct root and `[0.125, 0.483, 0.153, 0.239]` with the e factor.
+
+Both references (Nauta's and protopnext's) write 1 in both modes. Diverging from them here is deliberate: the property worth having is that the two parameterisations describe the *same model*, so that switching the flag cannot silently move a result.
+
 ## Per-family specifics
 
 ### ResNet (`setup/sweep/resnet<N>_<dataset>.yml`)

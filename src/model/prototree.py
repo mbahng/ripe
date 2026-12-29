@@ -108,25 +108,45 @@ class ProtoTree(nn.Module):
       batch_size = xs.size(0)
       # The probability of arriving here. A parent sets it on its children before
       # recursing, so a node that does not find one is the root and arrives with
-      # certainty.
+      # certainty -- which is 1 as a probability and log 1 = 0 in log space.
       #
-      # That certainty is written as 1 in both modes, which in log space should be 0.
-      # Both Nauta's implementation and protopnext do the same, so the root's path
-      # probability -- and through it every descendant's, since pa accumulates
-      # additively -- carries a constant offset of 1 under log_probabilities, which
-      # the derivative-free leaf update then inherits. Reproduced deliberately: the
-      # logits are unaffected, and changing it here would silently diverge from both
-      # references. Leaves, in contrast, do default to 0 in log space, in both.
-      pa = attr.setdefault((self, 'pa'), torch.ones(batch_size, device=xs.device))
+      # Both Nauta's implementation and protopnext write 1 in *both* modes. That is
+      # wrong in log space and it is not cosmetic: pa accumulates additively there, so
+      # every node inherits a +1 offset and exp(pa) comes out e times the true path
+      # probability. The soft logits survive it (an additive constant on every leaf
+      # cancels out of the NLL and the argmax), but batch_derivative_free_update
+      # exponentiates pa, so every leaf update is e = 2.718 times too large, and since
+      # the accumulated counts go through a softmax that scale does not cancel -- the
+      # fitted leaf distributions come out sharper. Measured on a depth-3 tree: the
+      # same leaf fits [0.200, 0.330, 0.216, 0.254] with 1 and [0.125, 0.483, 0.153,
+      # 0.239] with the e factor. Writing 0 makes the two parameterisations agree
+      # exactly, which is the property worth having; scripts/check_hard_routing.py
+      # pins it. Leaves already defaulted to 0 in log space, in both references.
+      pa = attr.setdefault(
+          (self, 'pa'),
+          torch.zeros(batch_size, device=xs.device) if self._log_probabilities
+          else torch.ones(batch_size, device=xs.device))
 
-      ps = self.g(out_map, conv_net_output)   # (B,)
-      attr[self, 'ps'] = ps
+      ps = self.g(out_map, conv_net_output)   # (B,), log s_n under log_probabilities
+
+      # Publish the routing probability in *probability* units whatever the internal
+      # parameterisation, and keep the log form in `ps` for the mixture arithmetic
+      # below. Every consumer of attr[., 'ps'] compares it against 0.5 or against
+      # 1 - p -- the hard-routing threshold just below, hard_routing_leaves, and the
+      # path-certainty statistic in prototree_variants -- and neither comparison means
+      # anything on a log. Publishing the raw value let a single flag silently change
+      # the units: under log_probabilities the activation is strictly below 1, so
+      # log s_n < 0 < 0.5 for every input, the threshold never fired, and every sample
+      # hard-routed left into the leftmost leaf. Soft routing was unaffected, so the
+      # only number it destroyed was the only one a ProtoTree is scored on.
+      p_right = torch.exp(ps) if self._log_probabilities else ps
+      attr[self, 'ps'] = p_right
 
       if hard_routing:
         # Evaluation-only mode: commit to one child instead of mixing. The decision
-        # is the same quantity, thresholded, so ps is untouched and the result is
-        # exactly the distribution of the single leaf the sample walks to.
-        decision = (ps > 0.5).float()
+        # is the same quantity, thresholded, so the similarity is untouched and the
+        # result is exactly the distribution of the single leaf the sample walks to.
+        decision = (p_right > 0.5).float()
         attr[self.left, 'pa'] = (1 - decision) * pa
         attr[self.right, 'pa'] = decision * pa
         l_dists, _ = self.left.forward(xs, out_map, conv_net_output, attr, hard_routing)
@@ -544,6 +564,9 @@ class ProtoTree(nn.Module):
     A branch's routing probability does not depend on how its siblings were routed, so
     the hard path can be read off the ps values a soft forward already produced -- same
     answer as forward(hard_routing=True), without a second pass over the network.
+
+    Relies on info["ps"] being a probability in both parameterisations, which
+    Branch.forward guarantees; see the note there on why it is published that way.
     """
     ps = info["ps"]
     batch_size = next(iter(ps.values())).shape[0]
