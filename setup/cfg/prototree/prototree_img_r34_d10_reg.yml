@@ -98,7 +98,7 @@ run:
     img_size: 224
     include_sigmoid: false
     k_for_topk: 3
-    log_probabilities: false
+    log_probabilities: true
     name: prototree
     num_addon_layers: 1
     num_classes: 506

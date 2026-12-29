@@ -80,7 +80,7 @@ run:
     proto_channels: 1024
     num_addon_layers: 1
     include_sigmoid: false
-    log_probabilities: false
+    log_probabilities: true
     k_for_topk: 5
     pruning_threshold: 0.0
     disable_derivative_free_leaf_optim: false

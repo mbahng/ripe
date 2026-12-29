@@ -138,6 +138,12 @@ Measured before the fix, on a one-branch tree at similarity 0.90, which must go 
 
 Both references (Nauta's and protopnext's) write 1 in both modes. Diverging from them here is deliberate: the property worth having is that the two parameterisations describe the *same model*, so that switching the flag cannot silently move a result.
 
+**`log_probabilities: true` is now the default in all 24 configs.** Path probabilities are summed down the tree rather than multiplied, which is the numerically better form at depth 10 and the only safe one deeper. It is only safe to switch because the modes are now equivalent: `scripts/check_prototree_routing.py` asserts the soft logits agree exactly, `exp(log pa)` equals the probability-mode `pa`, and one derivative-free leaf update leaves identical leaf parameters -- and it fails on either unfixed version.
+
+**Operational warning: do not `git pull` on the cluster while the wide-prototype sweeps are running.** `sweep.py` builds each trial's config from `base_config` on disk, so a pull mid-sweep would switch subsequent trials to the new parameterisation and make a sweep's own trials incomparable with each other.
+
+
+
 ## Per-family specifics
 
 ### ResNet (`setup/sweep/resnet<N>_<dataset>.yml`)

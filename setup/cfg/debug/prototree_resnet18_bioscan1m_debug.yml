@@ -71,7 +71,7 @@ run:
     proto_channels: 0               # 0 keeps the trunk's width (512 for resnet18)
     num_addon_layers: 1
     include_sigmoid: false          # a sigmoid crowds every cosine towards 1
-    log_probabilities: false
+    log_probabilities: true
     k_for_topk: 1                   # mean of the k strongest patches; 1 is the max
     pruning_threshold: 0.0
     disable_derivative_free_leaf_optim: false
