@@ -54,10 +54,7 @@ class StanfordCarsDataset(Dataset):
     return image, label
 
 def collate(batch) -> Dict[str, torch.Tensor]:
-  """Collate (image, label) pairs into {"x": (B, 3, 256, 256), "y": (B,)}.
-
-  Test-split annotations carry no class, so those labels arrive as -1.
-  """
+  """Collate (image, label) pairs into {"x": (B, 3, H, W), "y": (B,)}."""
   images, labels = zip(*batch)
   return {"x": torch.stack(images), "y": torch.tensor(labels, dtype=torch.long)}
 
@@ -109,15 +106,17 @@ def cars(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Callable]:
   train_source = StanfordCarsDataset(root='data/cars', split='train', transform=train_transform)
   val_source = StanfordCarsDataset(root='data/cars', split='train', transform=transform)
 
-  # split: the devkit's test annotations carry no class, so that split is
-  # unusable as a labelled set; val is carved out of train, stratified by
-  # model. At ~40 images per class a random carve-out skews badly.
-  train_split, val_split, _ = dataset_cfg["split"]
-  train_idx, val_idx = stratified_indices(val_source.targets, [train_split, val_split],
-                                          dataset_cfg.get("seed", 0))
+  # split: the devkit's test annotations carry no class (the labelled
+  # cars_test_annos_withlabels.mat is not in the download), so the published test
+  # split cannot be scored: every label would be -1, which cross-entropy rejects.
+  # Train, val and test are all carved out of the labelled train partition
+  # instead, stratified by model. At ~40 images per class a random carve-out
+  # skews badly.
+  train_idx, val_idx, test_idx = stratified_indices(val_source.targets, dataset_cfg["split"],
+                                                    dataset_cfg.get("seed", 0))
   train_ds = Subset(train_source, train_idx.tolist())
   val_ds = Subset(val_source, val_idx.tolist())
-  test_ds = StanfordCarsDataset(root='data/cars', split='test', transform=transform)
+  test_ds = Subset(val_source, test_idx.tolist())
  
   return {"train" : train_ds, "val": val_ds, "test": test_ds}, collate
 
