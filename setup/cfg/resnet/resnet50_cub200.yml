@@ -1,0 +1,78 @@
+name: ""
+seed: 0
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+
+run:
+  dataset:
+    name: "cub200"
+    shape: [224, 224]             # what the ImageNet-pretrained trunk expects
+    normalize:                    # ImageNet stats, matching the pretrained weights
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+    augmentation:                 # online, train split only. 0 disables a step.
+      crop: 0.8
+      hflip: 0.5                  # a mirrored bird is the same species
+      rotation: 0
+      shear: 0
+      perspective: 0
+      color_jitter: 0.1           # keep mild, plumage colour separates species
+    split: [0.6, 0.2, 0.2]        # CUB publishes train/test; val is carved out of train
+    train:
+      subsample: 1.0
+      batch_size: 32              # 32 so the 16 GB arch card fits densenet161; same for all three
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    val:
+      subsample: 1.0
+      batch_size: 64
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    test:
+      subsample: 1.0
+      batch_size: 64
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+
+  epoch: 0
+  total_epochs: 31              # epoch 0 is the untrained baseline, so this trains 30 epochs
+
+  model:
+    name: "resnet50"
+    checkpoint: ""
+    num_classes: 200              # bird species
+
+  loss:
+    name: "ce"
+    label_smoothing: 0.0
+
+  optimizer:
+    all:
+      name: "sgd"
+      checkpoint: ""
+      lr: 3.0e-4                    # CrossEntropy reduces by sum, so this is the usual fine-tuning
+                                    # lr of ~0.01 under mean reduction, divided by batch_size 32
+      momentum: 0.9
+      betas: [0.9, 0.999]
+      weight_decay: 3.2e-3          # = 1e-4 under mean reduction: with a sum-reduced loss the
+                                    # data gradient is batch_size times larger, so the decay is too
+
+log:
+  savedir: ""
+  checkpoint:
+    every: 10
+    model: True
+    optimizer: True
+  diagnose:
+    every: 1
+    save_local: True
+
+    weights: False                # histograms go to wandb only, which is off
+    gradients: False
+    sample: True                  # batch_prediction.png every epoch
+  wandb:
+    enabled: False
+    entity: "bahngmc-duke-university"
+    project: "ripe"
