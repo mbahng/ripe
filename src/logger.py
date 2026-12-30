@@ -46,12 +46,20 @@ class Logger:
     # Optional. {epoch, metric, below}: give up on a run that is still this bad at
     # a fixed epoch, so a sweep spends its budget elsewhere. Absent means never.
     self.abandon = cfg_log.get("abandon")
+    # Optional. Flat metric keys whose best epoch gets a checkpoint and a best_<metric>
+    # symlink; see _update_best. An entry is "val.accuracy" (maximised) or
+    # {"val.average_loss": "min"}. Absent means no best tracking.
+    self.save_best = self._parse_save_best(cfg_log.get("save_best") or [])
+    # The epoch a --resume restarted from: cfg.yml records its checkpoint paths, so
+    # best-checkpoint cleanup must never delete it.
+    self.start_epoch = cfg["run"]["epoch"]
 
     self.wandb_enabled = cfg_log["wandb"]["enabled"]
     self.is_distributed = True if cfg["n_gpus"] > 1 else False
     self.device = device
 
     os.makedirs(self.savedir, exist_ok=True)
+    self.best = self._load_best()   # metric -> (value, epoch); seeded from existing links on --resume
     self._save_cfg(cfg)
     self._setup_stdout_logging()
 
@@ -70,6 +78,98 @@ class Logger:
       )
     else:
       self.wandb_logger = None
+
+  @staticmethod
+  def _parse_save_best(entries) -> dict:
+    """{metric: "max" | "min"} from log.save_best's list of "metric" or {"metric": mode} entries."""
+    modes = {}
+    for entry in entries:
+      if isinstance(entry, str):
+        modes[entry] = "max"
+      elif isinstance(entry, dict) and len(entry) == 1:
+        (metric, mode), = entry.items()
+        if mode not in ("max", "min"):
+          raise ValueError(f"log.save_best: mode for {metric!r} must be 'max' or 'min', got {mode!r}")
+        modes[metric] = mode
+      else:
+        raise ValueError(f"log.save_best entries are 'metric' or {{metric: max|min}}, got {entry!r}")
+    return modes
+
+  def _best_link(self, metric: str) -> str:
+    return os.path.join(self.savedir, f"best_{metric}")
+
+  def _load_best(self) -> dict:
+    """Recover each tracked metric's best (value, epoch) from the best_<metric> links a resumed run left behind."""
+    best = {}
+    for metric in self.save_best:
+      link = self._best_link(metric)
+      if not os.path.islink(link):
+        continue
+      epoch_dir = os.readlink(link)
+      split, name = metric.split(".", 1)
+      with open(os.path.join(self.savedir, epoch_dir, "metrics.json")) as f:
+        best[metric] = (json.load(f)[split][name], int(epoch_dir))
+    return best
+
+  def _save_checkpoint(self, trainer: Trainer, model: torch.nn.Module, epoch_save_dir: str, save_model: bool):
+    """Write model.pt (if save_model) and optimizer.pt (if log.checkpoint.optimizer) into epoch_save_dir."""
+    if save_model:
+      torch.save(model.state_dict(), os.path.join(epoch_save_dir, "model.pt"))
+    if self.checkpoint.get("optimizer"):
+      # any trainer driven by a single torch optimizer saves it the same way; one with
+      # several optimizers (e.g. a GAN) must say how they are saved before this is enabled
+      if isinstance(getattr(trainer, "optimizer", None), torch.optim.Optimizer):
+        torch.save(trainer.optimizer.state_dict(), os.path.join(epoch_save_dir, "optimizer.pt"))
+      else:
+        raise ValueError(f"{type(trainer).__name__} has no single torch optimizer to checkpoint; set log.checkpoint.optimizer: False or save it explicitly.")
+
+  def _update_best(self, trainer: Trainer, model: torch.nn.Module, flat: dict, epoch_save_dir: str):
+    """
+    For each log.save_best metric that strictly improved this epoch: make sure the epoch has a
+    checkpoint (writing one if the periodic schedule skipped it) and repoint best_<metric> at it.
+
+    A checkpoint written only because an epoch was best is deleted once no best_* link points at
+    it any more, so a run that improves every epoch keeps one extra checkpoint per metric rather
+    than one per epoch. Periodic checkpoints are never deleted, nor is the one a --resume
+    started from, whose paths cfg.yml records.
+    """
+    epoch = trainer.epoch
+    improved = []
+    for metric, mode in self.save_best.items():
+      if metric not in flat:
+        raise KeyError(f"log.save_best metric {metric!r} is not one of {sorted(flat)}")
+      value = flat[metric]
+      if metric in self.best:
+        prev = self.best[metric][0]
+        if not (value > prev if mode == "max" else value < prev):
+          continue
+      improved.append(metric)
+    if not improved:
+      return
+
+    periodic = epoch % self.checkpoint["every"] == 0
+    if not (periodic and self.checkpoint.get("model")):
+      self._save_checkpoint(trainer, model, epoch_save_dir, save_model=True)
+
+    old_epochs = set()
+    for metric in improved:
+      if metric in self.best:
+        old_epochs.add(self.best[metric][1])
+      self.best[metric] = (flat[metric], epoch)
+      link, tmp = self._best_link(metric), self._best_link(metric) + ".tmp"
+      if os.path.lexists(tmp):
+        os.remove(tmp)
+      os.symlink(str(epoch).zfill(4), tmp)   # relative, so the run dir can be moved
+      os.replace(tmp, link)                  # atomic: the link never dangles mid-update
+
+    still_best = {e for _, e in self.best.values()}
+    for old in old_epochs - still_best - {epoch}:
+      if old % self.checkpoint["every"] == 0 or old == self.start_epoch:
+        continue
+      for name in ("model.pt", "optimizer.pt"):
+        path = os.path.join(self.savedir, str(old).zfill(4), name)
+        if os.path.exists(path):
+          os.remove(path)
 
   def _save_cfg(self, cfg):
     cfg_path = os.path.join(self.savedir, "cfg.yml")
@@ -158,16 +258,11 @@ class Logger:
     model = trainer.model.module if isinstance(trainer.model, DDP) else trainer.model 
 
     # checkpointing (model, optimizer), i.e. save locally. 
-    if trainer.epoch % self.checkpoint["every"] == 0: 
-      if self.checkpoint.get("model"): 
-        torch.save(model.state_dict(), os.path.join(epoch_save_dir, "model.pt")) 
-      if self.checkpoint.get("optimizer"): 
-        # any trainer driven by a single torch optimizer saves it the same way; one with
-        # several optimizers (e.g. a GAN) must say how they are saved before this is enabled
-        if isinstance(getattr(trainer, "optimizer", None), torch.optim.Optimizer): 
-          torch.save(trainer.optimizer.state_dict(), os.path.join(epoch_save_dir, "optimizer.pt")) 
-        else: 
-          raise ValueError(f"{type(trainer).__name__} has no single torch optimizer to checkpoint; set log.checkpoint.optimizer: False or save it explicitly.")
+    if trainer.epoch % self.checkpoint["every"] == 0:
+      self._save_checkpoint(trainer, model, epoch_save_dir, save_model=self.checkpoint.get("model", False))
+    # after the periodic checkpoint, so an epoch it already covered is not written twice
+    if self.save_best:
+      self._update_best(trainer, model, flat, epoch_save_dir)
 
     # diagnosing (weights, gradients, visualizations), i.e. save on wandb 
     if trainer.epoch % self.diagnose["every"] == 0: 

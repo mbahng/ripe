@@ -70,7 +70,8 @@ class Config:
     # look at the dirs that have actual model and optimizer weights saved. 
     dirs = [] 
     for f in os.listdir(f"saved/{self['name']}"): 
-      if os.path.isdir(epoch_dir := f"saved/{self['name']}/{f}") and f != "wandb":  
+      # epoch dirs only: skips wandb/ and the best_<metric> symlinks, which point at epoch dirs
+      if f.isdigit() and os.path.isdir(epoch_dir := f"saved/{self['name']}/{f}"):
         if "model.pt" in os.listdir(epoch_dir) and "optimizer.pt" in os.listdir(epoch_dir): 
           dirs.append(f) 
     final_ep_dir = sorted(dirs)[-1]

@@ -218,6 +218,7 @@
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
+   - `save_best` (optional): a list of flattened metrics, each `val.accuracy` (higher is better) or `{val.average_loss: min}`. Whenever one strictly improves, its epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) even if `checkpoint.every` skips it, and the symlink `saved/<run>/best_<metric>` is pointed at that epoch directory (e.g. `best_val.accuracy -> 0004`). A checkpoint written only for being best is deleted once no `best_*` link points at it, so each metric costs at most one extra checkpoint; periodic checkpoints are never deleted. `--resume` reads the current bests back from the links. `Logger._update_best`.
    - `diagnose.every`: how often the diagnostics below run. `Logger.save`.
    - `diagnose.save_local`: also write diagnostic figures into the epoch directory, not just to wandb. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
