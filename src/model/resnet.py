@@ -192,9 +192,28 @@ class ResNet(nn.Module):
             my_dict = my_dict['state_dict']
         # strip DataParallel 'module.' prefix if present
         my_dict = {k.removeprefix('module.'): v for k, v in my_dict.items()}
+        # BBN (iNaturalist) checkpoints keep the trunk under 'backbone.' next to a
+        # 'classifier', and end layer4 in two parallel branches where a standard
+        # ResNet-50 has layer4.2: the conventional-learning cb_block and the
+        # re-balancing rb_block. Load the conventional branch as layer4.2 and drop the
+        # other, as ProtoTree does (features/resnet_features.py: resnet50_features_inat).
+        # protopnext instead appends rb_block as a fourth block, layer4.3, which chains
+        # two branches that were trained in parallel.
+        if any(k.startswith('backbone.') for k in my_dict):
+            my_dict = {k.removeprefix('backbone.').replace('cb_block', 'layer4.2'): v
+                       for k, v in my_dict.items()
+                       if k.startswith('backbone.') and not k.startswith('backbone.rb_block.')}
         my_dict.pop('fc.weight', None)
         my_dict.pop('fc.bias', None)
-        self.load_state_dict(my_dict, strict=False)
+        # strict=False only lets the head stay unloaded: `fc` was popped above. `_backbone`
+        # is a Sequential of the same conv1/bn1/layer1-4 modules, so its keys are aliases
+        # that load with them (a real gap shows up under the named keys too). Anything
+        # else missing or left over means the checkpoint does not match this
+        # architecture, so fail instead of training half-random weights.
+        missing, unexpected = self.load_state_dict(my_dict, strict=False)
+        missing = [k for k in missing if not k.startswith(("fc.", "_backbone."))]
+        if missing or unexpected:
+            raise RuntimeError(f"{pretrained} checkpoint does not match the model: missing {missing}, unexpected {unexpected}")
 
   def _make_layer(self, block, planes, num_blocks, stride=1):
     downsample = None
@@ -220,6 +239,11 @@ class ResNet(nn.Module):
       self.paddings.extend(block_paddings)
 
     return nn.Sequential(*layers)
+
+  @property
+  def out_channels(self) -> int:
+    """Channels of the feature map backbone() produces: 512 BasicBlock, 2048 Bottleneck."""
+    return 512 * self.block.expansion
 
   def backbone(self) -> nn.Module:
     """Return the feature extractor module; outputs (B, 512, 7, 7) for (B, 3, 224, 224) input."""
