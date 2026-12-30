@@ -22,7 +22,8 @@ class Trainer:
     
     model_name = kwargs["model_cfg"]["name"]
 
-    if model_name in ("mlp", "cnn") or model_name.startswith("resnet"):
+    # classifiers; listed by prefix so a new resnet/vgg/densenet variant needs no change here
+    if model_name in ("mlp", "cnn") or model_name.startswith(("resnet", "vgg", "densenet")):
       return super().__new__(SupervisedTrainer) # type: ignore
     else: raise NotImplementedError
 
