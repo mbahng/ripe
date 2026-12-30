@@ -41,7 +41,6 @@ class Logger:
     cfg_log = cfg["log"]
     self.savedir = cfg_log["savedir"]
 
-    self.track = cfg_log["track"]
     self.checkpoint = cfg_log["checkpoint"] 
     self.diagnose = cfg_log["diagnose"]
     # Optional. {epoch, metric, below}: give up on a run that is still this bad at

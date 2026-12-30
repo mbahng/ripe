@@ -29,7 +29,6 @@ run:
       num_workers: 8
       persistent_workers: True
       pin_memory: True
-      shuffle: True
     val:
       subsample: 1.0
       batch_size: 128
@@ -61,7 +60,6 @@ run:
 
   loss:
     name: "ce"
-    l1: 0.0
     label_smoothing: 0.0
 
   optimizer:
@@ -77,8 +75,6 @@ run:
 
 log:
   savedir: ""
-  track:
-    every: 1
   checkpoint:
     every: 5
     model: True

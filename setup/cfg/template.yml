@@ -27,7 +27,6 @@ run:
       num_workers: 8
       persistent_workers: True
       pin_memory: True
-      shuffle: True
     val:
       subsample: 1.0
       batch_size: 32
@@ -51,7 +50,6 @@ run:
 
   loss:
     name: ""
-    l1: 0.0                         # l1 loss, added directly to weights of model
     label_smoothing: 0.0
     # add hyperparameters here
 
@@ -66,8 +64,6 @@ run:
 
 log:
   savedir: ""                       # dummy, will be overrided by saved/name
-  track:
-    every: 1
   checkpoint:
     every: 5
     model: True

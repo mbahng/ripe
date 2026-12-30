@@ -100,13 +100,16 @@ def init_dataset(cfg_dataset: dict) -> Tuple[Dict[str, Dataset], Callable]:
 
   datasets, collate = result
 
-  subsample = cfg_dataset["train"]["subsample"] 
-  if not isinstance(subsample, (int, float)) or not 0.0 < subsample <= 1.0: 
-    raise ValueError("Not valid subsampling.") 
-
   splits = {}
-  # Iterate the factory's own keys so extra splits (e.g. "push") survive.
+  # Iterate the factory's own keys so extra splits (e.g. "push") survive. Each split
+  # reads its own subsample; "push" has no config section because it is a second,
+  # unaugmented view of the train images, so it is subsampled like train to keep its
+  # indices aligned with train's.
   for split, ds in datasets.items(): 
+    section = split if split in ("train", "val", "test") else "train"
+    subsample = cfg_dataset[section]["subsample"] 
+    if not isinstance(subsample, (int, float)) or not 0.0 < subsample <= 1.0: 
+      raise ValueError(f"Not valid subsampling for {split}: {subsample!r}.") 
     samples = int(subsample * len(ds)) 
     splits[split] = ds if subsample == 1.0 else Subset(ds, range(samples)) 
 
@@ -133,15 +136,15 @@ def init_dataloader(cfg_dataset: dict) -> Dict[str, DataLoader]:
                       shuffle=False,
                       batch_size=cfg_dataset["val"]["batch_size"], 
                       num_workers=cfg_dataset["val"]["num_workers"], 
-                      pin_memory=cfg_dataset["train"]["pin_memory"],
-                      persistent_workers=cfg_dataset["train"]["persistent_workers"],
+                      pin_memory=cfg_dataset["val"]["pin_memory"],
+                      persistent_workers=cfg_dataset["val"]["persistent_workers"],
                       collate_fn=collate)
   test_dl = DataLoader(test_ds, 
                        shuffle=False,
                        batch_size=cfg_dataset["test"]["batch_size"], 
                        num_workers=cfg_dataset["test"]["num_workers"], 
-                       pin_memory=cfg_dataset["train"]["pin_memory"],
-                       persistent_workers=cfg_dataset["train"]["persistent_workers"],
+                       pin_memory=cfg_dataset["test"]["pin_memory"],
+                       persistent_workers=cfg_dataset["test"]["persistent_workers"],
                        collate_fn=collate)
 
   loaders = {"train": train_dl, "val": val_dl, "test": test_dl}
