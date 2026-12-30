@@ -2,40 +2,72 @@
 
    The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
+   Each figure is the `batch_prediction.png` a run writes at its last epoch: twelve val images spread evenly over the val set, each beside the predicted class, green when right and red when wrong. The table under it is that run's final epoch. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). The CPU runs (MLP, CNN) reproduce exactly; the GPU runs vary by a few tenths of a point between reruns, because cuDNN's kernels are not deterministic.
+
 ### MLP on MNIST
 
    ```
    python main.py --cfg setup/cfg/mlp_mnist.yml
    ```
-   No figure yet.
+   ![image](saved/fig/mlp_mnist.png)
+
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 0.9676 | 0.1780 |
+   | val | 0.9787 | 0.1421 |
+   | test | 0.9832 | 0.1293 |
 
 ### CNN on CIFAR-10
 
    ```
    python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
    ```
-   No figure yet.
+   ![image](saved/fig/cnn_cifar10.png)
 
-### ResNet-50 on BIOSCAN-1M
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 0.9910 | 0.0365 |
+   | val | 0.7088 | 1.5559 |
+   | test | 0.7105 | 1.5212 |
 
-   ```
-   python main.py --cfg setup/cfg/resnet/resnet50_bioscan1m.yml
-   ```
-   No figure yet.
-
-### VGG-16-BN on BIOSCAN-1M
-
-   ```
-   python main.py --cfg setup/cfg/vgg/vgg16_bn_bioscan1m.yml
-   ```
-   No figure yet.
-
-### DenseNet-161 on BIOSCAN-1M
+### VGG-16-BN on Flowers102
 
    ```
-   python main.py --cfg setup/cfg/densenet/densenet161_bioscan1m.yml
+   python main.py --cfg setup/cfg/vgg/vgg16_bn_flowers102.yml
    ```
-   No figure yet.
+   ![image](saved/fig/vgg16_bn_flowers102.png)
+
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 1.0000 | 0.0024 |
+   | val | 0.9049 | 0.3819 |
+   | test | 0.8873 | 0.4558 |
+
+### ResNet-50 on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/resnet/resnet50_cub200.yml
+   ```
+   ![image](saved/fig/resnet50_cub200.png)
+
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 1.0000 | 0.0010 |
+   | val | 0.8055 | 0.8204 |
+   | test | 0.8074 | 0.8225 |
+
+### DenseNet-161 on Stanford Cars
+
+   ```
+   python main.py --cfg setup/cfg/densenet/densenet161_cars.yml
+   ```
+   ![image](saved/fig/densenet161_cars.png)
+
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 0.9994 | 0.0014 |
+   | val | 0.8755 | 0.4693 |
+   | test | 0.8712 | 0.5217 |
 
 # Setup
 
