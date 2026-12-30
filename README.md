@@ -1,18 +1,47 @@
-# \[Name\]
+# Prototype Models
 
-   \[Abstract\]
+   Interpretable "this looks like that" classifiers on BIOSCAN-1M (506 insect species): ProtoPNet, ProtoTree, TesNet and Deformable ProtoPNet, built on the classifier trunks from `main`, plus the multimodal image-and-DNA models (ALP, CAL) that fuse them.
 
-   Some teaser figures here. 
-   ![image](saved/fig/diagram.png)
+   Each figure is `scripts/explain.py` run on the trained model: four val images spread evenly over the val set, each under its prediction (green when right, red when wrong), followed by the prototypes the prediction rests on. For each prototype, "this" is the image under that prototype's activation, and "looks like that" is the training image the prototype comes from, boxed at the region that defines it. ProtoPNet, TesNet and Deformable ProtoPNet show their three largest contributions to the predicted class (similarity x last-layer weight); ProtoTree shows the three nodes on the image's hard-routed path whose prototype it resembles most. The trunks (`saved/backbones/bioscan1m_resnet{34,50}`) are staged classifier checkpoints, not downloads; see `CLAUDE.md`.
 
+### ProtoPNet (ResNet-50)
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet50_bioscan1m_best.yml
+   python scripts/explain.py --run saved/<run>
+   ```
+   ![image](saved/fig/protopnet_resnet50_bioscan1m.png)
+
+   | split | balanced accuracy | accuracy |
+   |---|---|---|
+   | val | 0.8598 | 0.8788 |
+   | test | 0.8514 | 0.8749 |
+
+   This is the staged model `saved/backbones/protopnet_img_resnet50_bioscan1m` (sweep `fvf0r70j`, trial `rrb89xfc`); the config is that trial's.
+
+### ProtoTree (ResNet-34)
+
+   ```
+   python main.py --cfg setup/cfg/prototree/prototree_resnet34_bioscan1m_best.yml
+   python scripts/explain.py --run saved/<run>
+   ```
+   ![image](saved/fig/prototree_resnet34_bioscan1m.png)
+
+   | split | hard balanced accuracy | hard accuracy |
+   |---|---|---|
+   | val | 0.7762 | 0.8002 |
+   | test | 0.7783 | 0.7985 |
+
+   This is the staged model `saved/backbones/prototree_img_resnet34_bioscan1m` (sweep `sqhsmpo5`, trial `wu8uisfw`), scored with hard routing. Its prototypes were never projected (push is evaluation-only in ProtoTree training here), so "looks like that" is the training patch that activates each prototype most rather than its exact source. Several of its most activated nodes respond to the empty vial background, among them node 1, the root's left child, which three of the four images pass through.
+
+<!-- TESNET -->
+
+<!-- DEFORMABLE -->
 
    Setup conda env. 
    ```
-   # setting up uv
+   # create the environment and install the dependencies in requirements.txt
    uv venv --python=3.13
-
-   # adding packages
-   uv add numpy pandas matplotlib torch
    uv pip install -r requirements.txt
    ```
 
