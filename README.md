@@ -34,9 +34,37 @@
 
    This is the staged model `saved/backbones/prototree_img_resnet34_bioscan1m` (sweep `sqhsmpo5`, trial `wu8uisfw`), scored with hard routing. Its prototypes were never projected (push is evaluation-only in ProtoTree training here), so "looks like that" is the training patch that activates each prototype most rather than its exact source. Several of its most activated nodes respond to the empty vial background, among them node 1, the root's left child, which three of the four images pass through.
 
-<!-- TESNET -->
+### TesNet (ResNet-50)
 
-<!-- DEFORMABLE -->
+   ```
+   python main.py --cfg setup/cfg/tesnet/tesnet_resnet50_bioscan1m.yml
+   python scripts/explain.py --run saved/<run>
+   ```
+   ![image](saved/fig/tesnet_resnet50_bioscan1m.png)
+
+   | split | balanced accuracy | accuracy |
+   |---|---|---|
+   | train | 0.8849 | 0.8850 |
+   | val | 0.7397 | 0.7357 |
+   | test | 0.7428 | 0.7346 |
+
+   Trained on the arch desktop with the committed config, whose base hyperparameters have not been swept. The table is the final epoch (63). The config checkpoints every 50 epochs, so the newest saved model, and the one `scripts/explain.py` draws, is epoch 50 (val balanced accuracy 0.6386), not the final one.
+
+### Deformable ProtoPNet (ResNet-50)
+
+   ```
+   python main.py --cfg setup/cfg/deformable/deformable_resnet50_bioscan1m.yml
+   python scripts/explain.py --run saved/<run>
+   ```
+   ![image](saved/fig/deformable_resnet50_bioscan1m.png)
+
+   | split | balanced accuracy | accuracy |
+   |---|---|---|
+   | train | 0.9859 | 0.9860 |
+   | val | 0.7860 | 0.8049 |
+   | test | 0.7931 | 0.8095 |
+
+   Trained on the arch desktop with the committed config, whose base hyperparameters have not been swept. The table is the final epoch (68). The config checkpoints every 50 epochs, so the newest saved model, and the one `scripts/explain.py` draws, is epoch 50 (val balanced accuracy 0.7530), not the final one.
 
 # Setup
 
