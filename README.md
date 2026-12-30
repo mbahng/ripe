@@ -42,11 +42,8 @@
 ## Environment
 
    ```
-   # setting up uv
+   # create the environment and install the dependencies in requirements.txt
    uv venv --python=3.13
-
-   # adding packages
-   uv add numpy pandas matplotlib torch
    uv pip install -r requirements.txt
    ```
 
