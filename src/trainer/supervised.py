@@ -9,6 +9,9 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+import re
+import textwrap
+from torch.utils.data import Subset
 from pprint import pprint
 from ..optimizer import init_optimizer
 from ..loss import init_loss
@@ -156,19 +159,23 @@ class SupervisedTrainer(Trainer):
     return test_metrics
 
   @torch.no_grad
-  def predict_batch(self):
+  def predict_batch(self, n_samples: int = 5):
     """
-    Plot the actual samples, predictions, and true labels. 
-    Just for sanity checks so that we can see the predictions on a small batch. 
+    Plot n_samples val images with the predicted and true label of each, as a sanity
+    check. The images are spread evenly over the val set rather than taken from its
+    first batch: val is never shuffled, and some datasets (CUB-200, Flowers102) store
+    it ordered by class, so the first batch would show a single class. Labels are
+    printed by name when the dataset has a `classes` list, and a prediction is green
+    when correct and red when wrong.
     """
     self.model.eval()
-    batch = next(iter(self.val_dl))
+    ds = self.val_dl.dataset
+    idx = np.linspace(0, len(ds) - 1, n_samples).round().astype(int)
+    batch = self.val_dl.collate_fn([ds[int(i)] for i in idx])
     x, y = batch["x"].to(self.device), batch["y"].to(self.device)
-    y_pred = self.model(x)
-    pred_labels = y_pred.argmax(dim=1)
+    pred_labels = self.model(x).argmax(dim=1)
+    names = _class_names(ds)
 
-    # Plot
-    n_samples = 5
     fig, axes = plt.subplots(n_samples, 3, figsize=(9, 3 * n_samples))
     
     for i in range(n_samples):
@@ -195,16 +202,34 @@ class SupervisedTrainer(Trainer):
       axes[i, 0].axis('off')
       axes[i, 0].set_title("Input")
 
+      pred, true = pred_labels[i].item(), y[i].item()
       # Predicted
-      axes[i, 1].text(0.5, 0.5, str(pred_labels[i].item()), fontsize=20, ha='center', va='center')
+      axes[i, 1].text(0.5, 0.5, _label_text(pred, names), fontsize=12, ha='center', va='center',
+                      color='tab:green' if pred == true else 'tab:red')
       axes[i, 1].axis('off')
       axes[i, 1].set_title("Prediction")
 
       # True
-      axes[i, 2].text(0.5, 0.5, str(y[i].item()), fontsize=20, ha='center', va='center')
+      axes[i, 2].text(0.5, 0.5, _label_text(true, names), fontsize=12, ha='center', va='center')
       axes[i, 2].axis('off')
       axes[i, 2].set_title("True Label")
 
     plt.tight_layout()
     return fig
+
+
+def _class_names(ds):
+  """The `classes` list of a dataset, looking through any Subset wrappers; None if it has none."""
+  while isinstance(ds, Subset):
+    ds = ds.dataset
+  return getattr(ds, "classes", None)
+
+
+def _label_text(label: int, names) -> str:
+  """A class index as text: its name when known (ImageFolder's "001.Black_footed_Albatross"
+  becomes "Black footed Albatross"), wrapped to fit beside the image; the index otherwise."""
+  if not names:
+    return str(label)
+  name = re.sub(r"^\d+\.", "", str(names[label])).replace("_", " ")
+  return textwrap.fill(name, width=22)
 

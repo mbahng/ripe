@@ -39,6 +39,9 @@ class StanfordCarsDataset(Dataset):
     # Mirrors torchvision's convention, and lets the split read labels without
     # decoding every JPEG.
     self.targets = [label for _, label in self.samples]
+    # Class names, indexed like the labels (the annotations' classes are 1-based).
+    meta = scipy.io.loadmat(os.path.join(devkit, "cars_meta.mat"))
+    self.classes = [str(name[0]) for name in meta["class_names"][0]]
 
   def __len__(self):
     return len(self.samples)
