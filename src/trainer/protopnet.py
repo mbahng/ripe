@@ -744,3 +744,80 @@ class ProtoPNetTrainer(Trainer):
       # wandb drops. push() runs before the epoch counter moves, so this merges into
       # the step the surrounding metrics already occupy.
       wandb.log(pairs, step=self.epoch)
+
+  @torch.no_grad
+  def _prototype_sources(self, prototype_ids):
+    """For each given prototype, the push image it is projected onto.
+
+    The search push() runs, restricted to the given prototypes and without moving them:
+    the image of the prototype's own class whose closest patch is nearest to it. After a
+    push that patch *is* the prototype (distance ~0), so this recovers its source.
+    """
+    device = self.model.prototype_vectors.device
+    ids = torch.tensor(prototype_ids, device=device)
+    target = self.model.prototype_class_identity.argmax(dim=1).to(device)[ids]   # (K,)
+    best = torch.full((len(prototype_ids),), float("inf"), device=device)
+    sources = {}
+    tqdm_file = getattr(sys.stdout, "terminal", sys.stdout)
+    for batch in tqdm(self.push_dl, desc="prototype sources", leave=False, file=tqdm_file):
+      x = (batch["img"] if "img" in batch else batch["x"]).to(device)
+      y = (batch["label"] if "label" in batch else batch["y"]).to(device)
+      _, dist = self.model.push_forward(x)
+      dist = dist[:, ids]                                                  # (B, K, H, W)
+      per_image = dist.flatten(2).min(dim=2).values                        # (B, K)
+      per_image = per_image.masked_fill(y[:, None] != target[None, :], float("inf"))
+      batch_min, batch_img = per_image.min(dim=0)                          # (K,), (K,)
+      better = batch_min < best
+      for k in better.nonzero().flatten().tolist():
+        i = batch_img[k].item()
+        sources[prototype_ids[k]] = {
+            "image": self._displayable(x[i]),
+            "activation": self.model.distance_2_similarity(dist[i, k]).cpu().numpy()}
+      best = torch.where(better, batch_min, best)
+    return sources
+
+  @torch.no_grad
+  def explain_batch(self, n_images: int = 4, top_k: int = 3):
+    """A "this looks like that" figure for n_images val images, spread evenly over val.
+
+    Each row is an image under its predicted class (green when right, red when wrong),
+    then the top_k prototypes that contribute most to that prediction, where a
+    prototype's contribution is its similarity times its last-layer weight to the
+    predicted class. Each prototype gets two panels: the image under that prototype's
+    activation ("this"), and the push image the prototype was projected onto, boxed at
+    the region that defines it ("looks like that"). TesNet and Deformable ProtoPNet
+    inherit this unchanged; push_forward hands back their own distances.
+    """
+    from ..explain import boxed, class_names, explanation_figure, label_text, overlay
+    self.model.eval()
+    device = self.model.prototype_vectors.device
+    ds = self.val_dl.dataset
+    idx = np.linspace(0, len(ds) - 1, n_images).round().astype(int)
+    batch = self.val_dl.collate_fn([ds[int(i)] for i in idx])
+    x = (batch["img"] if "img" in batch else batch["x"]).to(device)
+    y = (batch["label"] if "label" in batch else batch["y"]).to(device)
+
+    logits, _ = self.model(x)
+    pred = logits.argmax(dim=1)
+    _, dist = self.model.push_forward(x)                                   # (B, P, H, W)
+    sim_map = self.model.distance_2_similarity(dist)
+    sim = sim_map.flatten(2).max(dim=2).values                             # (B, P)
+    weight = self.model.last_layer.weight[pred]                            # (B, P)
+    top = (sim * weight).topk(top_k, dim=1).indices                        # (B, top_k)
+    sources = self._prototype_sources(sorted(set(top.flatten().tolist())))
+
+    names = class_names(ds)
+    prototype_class = self.model.prototype_class_identity.argmax(dim=1)
+    rows = []
+    for b in range(n_images):
+      image = self._displayable(x[b])
+      panels = []
+      for j in top[b].tolist():
+        source = sources[j]
+        panels.append((overlay(image, sim_map[b, j].cpu().numpy()),
+                       f"sim {sim[b, j].item():.2f} x w {weight[b, j].item():+.2f}",
+                       boxed(source["image"], source["activation"]),
+                       f"prototype {j}\n{label_text(int(prototype_class[j]), names, width=20)}"))
+      rows.append({"image": image, "prediction": label_text(pred[b].item(), names),
+                   "correct": pred[b].item() == y[b].item(), "panels": panels})
+    return explanation_figure(rows)

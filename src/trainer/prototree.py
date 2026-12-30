@@ -573,3 +573,79 @@ class ProtoTreeTrainer(Trainer):
       # Logger.save then writes its metrics at a step that has already passed, which
       # wandb drops.
       wandb.log(pairs, step=self.epoch)
+
+  @torch.no_grad()
+  def _prototype_sources(self, prototype_ids):
+    """For each given prototype, the push image it is projected onto.
+
+    The search push() runs, restricted to the given prototypes and without moving them:
+    the image whose strongest patch activates the prototype most, with no class
+    restriction since a tree prototype belongs to a branch, not a class. After a push
+    that patch *is* the prototype, so this recovers its source.
+    """
+    model = self.model
+    device = model.prototype_vectors.device
+    ids = torch.tensor(prototype_ids, device=device)
+    best = torch.full((len(prototype_ids),), -float("inf"), device=device)
+    sources = {}
+    tqdm_file = getattr(sys.stdout, "terminal", sys.stdout)
+    for batch in tqdm(self.push_dl, desc="prototype sources", leave=False, file=tqdm_file):
+      x, _ = self._batch(batch, device)
+      _, activations = model.push_forward(x)
+      activations = activations[:, ids]                                    # (B, K, H, W)
+      batch_max, batch_img = activations.flatten(2).max(dim=2).values.max(dim=0)   # (K,), (K,)
+      better = batch_max > best
+      for k in better.nonzero().flatten().tolist():
+        i = batch_img[k].item()
+        sources[prototype_ids[k]] = {"image": self._displayable(x[i]),
+                                     "activation": activations[i, k].cpu().numpy()}
+      best = torch.where(better, batch_max, best)
+    return sources
+
+  @torch.no_grad()
+  def explain_batch(self, n_images: int = 4, top_k: int = 3):
+    """A "this looks like that" figure for n_images val images, spread evenly over val.
+
+    Each row is an image under its hard-routed prediction (green when right, red when
+    wrong), then the top_k nodes on its hard path whose prototype it resembles most. A
+    node routes on that similarity: above 0.5 the image goes right (prototype present),
+    otherwise left. Each node gets two panels: the image under the node's prototype
+    activation ("this"), and the push image the prototype was projected onto, boxed at
+    the region that defines it ("looks like that").
+    """
+    from ..explain import boxed, class_names, explanation_figure, label_text, overlay
+    model = self.model
+    model.eval()
+    device = model.prototype_vectors.device
+    ds = self.val_dl.dataset
+    idx = np.linspace(0, len(ds) - 1, n_images).round().astype(int)
+    x, y = self._batch(self.val_dl.collate_fn([ds[int(i)] for i in idx]), device)
+
+    _, info = model(x)
+    leaves = model.hard_routing_leaves(info)
+    pred = model.hard_routing_predictions(info)
+    sim = info["similarity_score_to_each_prototype"]                       # (B, P), what each node routes on
+    _, activations = model.push_forward(x)                                 # (B, P, H, W)
+    nodes = model.nodes_by_index
+
+    chosen = []
+    for b in range(n_images):
+      branches = [n for n in model.path_to(nodes[leaves[b].item()]) if isinstance(n, ProtoTree.Branch)]
+      by_strength = sorted(branches, key=lambda n: -sim[b, model._out_map[n]].item())[:top_k]
+      chosen.append([(n, model._out_map[n]) for n in by_strength])
+    sources = self._prototype_sources(sorted({j for row in chosen for _, j in row}))
+
+    names = class_names(ds)
+    rows = []
+    for b in range(n_images):
+      image = self._displayable(x[b])
+      panels = []
+      for node, j in chosen[b]:
+        s = sim[b, j].item()
+        panels.append((overlay(image, activations[b, j].cpu().numpy()),
+                       f"node {node.index}: sim {s:.2f}\n{'present, right' if s > 0.5 else 'absent, left'}",
+                       boxed(sources[j]["image"], sources[j]["activation"]),
+                       f"prototype {j}"))
+      rows.append({"image": image, "prediction": label_text(pred[b].item(), names),
+                   "correct": pred[b].item() == y[b].item(), "panels": panels})
+    return explanation_figure(rows)
