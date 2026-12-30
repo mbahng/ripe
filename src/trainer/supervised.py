@@ -159,64 +159,53 @@ class SupervisedTrainer(Trainer):
     return test_metrics
 
   @torch.no_grad
-  def predict_batch(self, n_samples: int = 5):
+  def predict_batch(self, rows: int = 4, cols: int = 3):
     """
-    Plot n_samples val images with the predicted and true label of each, as a sanity
-    check. The images are spread evenly over the val set rather than taken from its
+    Plot rows * cols val images as a grid of (image, predicted label) pairs, so a
+    figure of rows x 2*cols panels, as a sanity check. The prediction is green when
+    correct and red when wrong, and printed by name when the dataset has a `classes`
+    list. The images are spread evenly over the val set rather than taken from its
     first batch: val is never shuffled, and some datasets (CUB-200, Flowers102) store
-    it ordered by class, so the first batch would show a single class. Labels are
-    printed by name when the dataset has a `classes` list, and a prediction is green
-    when correct and red when wrong.
+    it ordered by class, so the first batch would show a single class.
     """
     self.model.eval()
     ds = self.val_dl.dataset
-    idx = np.linspace(0, len(ds) - 1, n_samples).round().astype(int)
+    n = rows * cols
+    idx = np.linspace(0, len(ds) - 1, n).round().astype(int)
     batch = self.val_dl.collate_fn([ds[int(i)] for i in idx])
     x, y = batch["x"].to(self.device), batch["y"].to(self.device)
     pred_labels = self.model(x).argmax(dim=1)
     names = _class_names(ds)
 
-    fig, axes = plt.subplots(n_samples, 3, figsize=(9, 3 * n_samples))
-    
-    for i in range(n_samples):
-      # Image
-      img = x[i].cpu().numpy()
+    fig, axes = plt.subplots(rows, 2 * cols, figsize=(5 * cols, 2.5 * rows))
+    axes = np.asarray(axes).reshape(rows, 2 * cols)
+
+    for k in range(n):
+      img_ax, label_ax = axes[k // cols, 2 * (k % cols)], axes[k // cols, 2 * (k % cols) + 1]
+      img = x[k].cpu().numpy()
       # Val images arrive standardized whenever dataset.normalize is on (ImageNet
       # stats put them in roughly [-2.1, 2.6]), and imshow clips float RGB to
       # [0, 1], which renders them blown out. Rescale for display only; images
       # already in [0, 1] are left exactly as they are.
       if img.min() < 0.0 or img.max() > 1.0:
         img = (img - img.min()) / max(img.max() - img.min(), 1e-8)
-      # Handle (C, H, W) -> (H, W, C) or (H, W) for plotting
-      if img.ndim == 3:
-        if img.shape[0] == 1:
-          img = img.squeeze(0)
-          cmap = 'gray'
-        else:
-          img = np.transpose(img, (1, 2, 0))
-          cmap = None
+      # (C, H, W) -> (H, W, C), or (H, W) for a single channel
+      if img.ndim == 3 and img.shape[0] == 1:
+        img, cmap = img.squeeze(0), 'gray'
+      elif img.ndim == 3:
+        img, cmap = np.transpose(img, (1, 2, 0)), None
       else:
         cmap = 'gray'
-        
-      axes[i, 0].imshow(img, cmap=cmap)
-      axes[i, 0].axis('off')
-      axes[i, 0].set_title("Input")
+      img_ax.imshow(img, cmap=cmap)
+      img_ax.axis('off')
 
-      pred, true = pred_labels[i].item(), y[i].item()
-      # Predicted
-      axes[i, 1].text(0.5, 0.5, _label_text(pred, names), fontsize=12, ha='center', va='center',
-                      color='tab:green' if pred == true else 'tab:red')
-      axes[i, 1].axis('off')
-      axes[i, 1].set_title("Prediction")
-
-      # True
-      axes[i, 2].text(0.5, 0.5, _label_text(true, names), fontsize=12, ha='center', va='center')
-      axes[i, 2].axis('off')
-      axes[i, 2].set_title("True Label")
+      pred, true = pred_labels[k].item(), y[k].item()
+      label_ax.text(0.5, 0.5, _label_text(pred, names), fontsize=12, ha='center', va='center',
+                    color='tab:green' if pred == true else 'tab:red', transform=label_ax.transAxes)
+      label_ax.axis('off')
 
     plt.tight_layout()
     return fig
-
 
 def _class_names(ds):
   """The `classes` list of a dataset, looking through any Subset wrappers; None if it has none."""
