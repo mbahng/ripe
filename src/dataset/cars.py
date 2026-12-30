@@ -83,10 +83,12 @@ def cars(dataset_cfg: dict) -> Tuple[Dict[str, Dataset], Callable]:
   # download dataset 
   if not os.path.exists("data/cars"): 
     data_path = kagglehub.dataset_download("eduardo4jesus/stanford-cars-dataset")
-    os.mkdir("data/cars")
-    shutil.move(f"{data_path}/car_devkit/devkit", "./data/cars/")
-    shutil.move(f"{data_path}/cars_train/cars_train", "./data/cars/")
-    shutil.move(f"{data_path}/cars_test/cars_test", "./data/cars/")
+    # copy rather than move: kagglehub reuses its cache, so emptying it would make
+    # the next fresh checkout on this machine find a cached but empty dataset
+    os.makedirs("data/cars", exist_ok=True)
+    shutil.copytree(f"{data_path}/car_devkit/devkit", "./data/cars/devkit")
+    shutil.copytree(f"{data_path}/cars_train/cars_train", "./data/cars/cars_train")
+    shutil.copytree(f"{data_path}/cars_test/cars_test", "./data/cars/cars_test")
 
   # transform and augment
   transform = transforms.Compose([
