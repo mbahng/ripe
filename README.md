@@ -1,6 +1,6 @@
 # Supervised Classification
 
-   The base template that every other branch builds on: an MLP, a CNN, and ResNets trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
+   The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
 ### MLP on MNIST
 
@@ -13,6 +13,27 @@
 
    ```
    python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
+   ```
+   No figure yet.
+
+### ResNet-50 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/resnet/resnet50_bioscan1m.yml
+   ```
+   No figure yet.
+
+### VGG-16-BN on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/vgg/vgg16_bn_bioscan1m.yml
+   ```
+   No figure yet.
+
+### DenseNet-161 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/densenet/densenet161_bioscan1m.yml
    ```
    No figure yet.
 
@@ -132,11 +153,26 @@
    - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. `src/trainer/supervised.py`: `SupervisedTrainer.run`; `main.py`: `main`.
 
    **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name`. Which trainer runs is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
-   - `name`: `mlp`, `cnn`, or a `resnet*` variant.
+   - `name`: `mlp`, `cnn`, `resnet18`/`34`/`50`/`101`/`152` (and `resnet50[pretraining=inaturalist]`), `vgg11`/`13`/`16`/`19` with or without `_bn`, or `densenet121`/`161`/`169`/`201`.
    - `checkpoint`: path to a `model.pt` to load before training; empty for random init. `init_model`.
    - `dimensions`: layer widths, input first and number of classes last. `src/model/mlp.py`: `MLP`.
    - `normalizations`: one flag per layer; `True` adds a `BatchNorm1d` after that layer's `Linear`. `MLP`.
    - `activations`: one per layer, by name (`relu`, `leaky_relu`, `""` for none, …). `MLP`; `src/utils.py`: `activation`.
+
+   The CNN (`setup/cfg/cnn/cnn_cifar10.yml`) takes these keys instead:
+   - `in_channels`, `in_size`: input channels and spatial size (3 and 32 for CIFAR-10). `in_size` is used only to measure the head's input width. `src/model/cnn.py`: `CNN.__init__`, `CNN._feature_width`.
+   - `channels`: output channels of each conv block, one entry per block; its length is the number of blocks. `CNN.__init__`.
+   - `kernel_sizes`: one per block. Padding is `kernel // 2`, so a block keeps the spatial size. `CNN.__init__`.
+   - `normalizations`: one flag per block; `True` adds a `BatchNorm2d` and drops that conv's bias. `CNN.__init__`.
+   - `activations`: one per block, by name (`relu`, `leaky_relu`, …). `CNN.__init__`; `src/utils.py`: `activation`.
+   - `pools`: one per block; a value above 1 adds a `MaxPool2d` of that size, `0` or `1` adds none. Here 32 → 16 → 8. `CNN.__init__`.
+   - `kernel_sizes`, `normalizations`, `activations` and `pools` must all have as many entries as `channels`; the constructor raises otherwise. `CNN.__init__`.
+   - `dimensions`: widths of the MLP head after the conv stack, ending with the number of classes. Hidden layers use ReLU; the last layer outputs logits. `CNN.__init__`.
+   - `dropout`: dropout probability after each hidden head layer; `0` adds none. `CNN.__init__`.
+
+   The ResNet, VGG and DenseNet trunks (`setup/cfg/{resnet,vgg,densenet}/`) take only:
+   - `num_classes`: width of the linear head on the pooled trunk features; `0` gives the bare trunk. `src/model/resnet.py`: `ResNet`; `src/model/vgg.py`: `VGG`; `src/model/densenet.py`: `DenseNet`.
+   - Every trunk starts from published pretrained weights: ImageNet for all of them, and BBN's iNaturalist 2017 checkpoint for `resnet50[pretraining=inaturalist]`. They are downloaded to `src/model/pretrained/` on first use, and loading fails if any trunk weight is missing or left over. `checkpoint` then loads a `model.pt` of your own on top. `init_model` and each trunk's constructor.
 
    **`run.loss`**: read by `src/loss/loss.py`: `init_loss`.
    - `name`: `ce` (cross-entropy) or `mse`. Both reduce by **sum**, so the gradient scales with `batch_size`. `CrossEntropy`, `MSE`.
@@ -344,3 +380,27 @@
 ### *Scalars are logged every epoch, tensors and figures periodically.*
 
    Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms and figures are larger, so they run every `log.diagnose.every` epochs. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
+
+### *The head's input width is measured, not configured.*
+
+   The CNN runs one dry forward pass of a zero tensor of shape `(1, in_channels, in_size, in_size)` through the conv stack and sizes its first head layer from the result. Editing the block list or the input size therefore cannot leave the head disagreeing with the conv stack. The probe runs in `eval()` mode so it does not fold itself into BatchNorm's running statistics.
+
+### *A block keeps its spatial size; only pooling downsamples.*
+
+   Every conv uses padding `kernel // 2`, so the output has the input's height and width, and the `pools` list alone decides the downsampling. The resolution at each block can be read straight off the config (32 → 16 → 8 here).
+
+### *A conv followed by BatchNorm has no bias.*
+
+   BatchNorm subtracts the batch mean of each channel, so a conv bias in front of it is cancelled exactly and only adds parameters. The conv is built with `bias=not normalize`.
+
+### *Kaiming initialization, with BatchNorm starting as the identity.*
+
+   Convs and linear layers use Kaiming-normal initialization for the ReLU-family activations, with zero biases, and every BatchNorm starts with weight 1 and bias 0. Activations then keep roughly unit scale through the stack at the start of training.
+
+### *Every trunk exposes the same interface.*
+
+   `ResNet`, `VGG` and `DenseNet` all provide `backbone()` (the feature extractor, a 7 × 7 map for a 224 px input), `out_channels`, `conv_info()` and `num_layers()`, and an optional `fc` head. A model built on top of a trunk, such as a prototype layer, then works with any of them, and reads the trunk's width from `out_channels` instead of scanning for the last convolution, which is wrong for a DenseNet (its last conv emits the growth rate, 32 channels, not the block's 1024).
+
+### *Pretrained weights load strictly.*
+
+   Loading a published checkpoint fails if any trunk weight is missing or left over; only the classifier head may stay unloaded. A lenient load hides key mismatches: the iNaturalist ResNet-50 checkpoint names its weights `backbone.*`, nothing matched, and every run "pretrained" on it was in fact trained from random initialization until this check went in. That checkpoint ends `layer4` in BBN's two parallel branches; the conventional-learning branch is loaded as `layer4.2` and the re-balancing branch is dropped, as ProtoTree does.
