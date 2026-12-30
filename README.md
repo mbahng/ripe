@@ -38,55 +38,290 @@
 
 <!-- DEFORMABLE -->
 
-   Setup conda env. 
+# Setup
+
+## Environment
+
    ```
    # create the environment and install the dependencies in requirements.txt
    uv venv --python=3.13
    uv pip install -r requirements.txt
    ```
 
+## Config
+
+   A run is described entirely by one YAML file. This is `setup/cfg/protopnet/protopnet_resnet50_bioscan1m.yml`, the ProtoPNet base config the sweeps start from:
+   ```
+   name: ''
+   seed: 0
+   n_gpus: 1
+   run:
+     dataset:
+       name: bioscan1m
+       shape:
+       - 224
+       - 224
+       min_samples: 27
+       rank: species
+       normalize:
+         mean:
+         - 0.485
+         - 0.456
+         - 0.406
+         std:
+         - 0.229
+         - 0.224
+         - 0.225
+       augmentation:
+         crop: 1
+         hflip: 0.5
+         vflip: 0.5
+         rotation: 180
+         color_jitter: 0.0
+       balance: true
+       split:
+       - 0.6
+       - 0.2
+       - 0.2
+       train:
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 12
+         pin_memory: true
+         persistent_workers: true
+         shuffle: true
+       push:
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         pin_memory: true
+         persistent_workers: true
+         shuffle: false
+       val:
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         persistent_workers: true
+         pin_memory: true
+       test:
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         persistent_workers: true
+         pin_memory: true
+     epoch: 0
+     warm_epochs: 3
+     joint_epochs: 50
+     push_every: 10
+     last_only_epochs: 10
+     model:
+       name: protopnet
+       checkpoint: ''
+       backbone_checkpoint: saved/backbones/bioscan1m_resnet50/model.pt
+       backbone: resnet50
+       img_size: 224
+       prototype_shape:
+       - 2530
+       - 128
+       - 1
+       - 1
+       num_classes: 506
+     loss:
+       name: ce
+       ce: 1.0
+       cluster: 0.8
+       separation: -0.08
+       l1: 0.01
+       label_smoothing: 0.1
+     optimizer:
+       warm:
+         name: adam
+         checkpoint: ''
+         addon:
+           lr: 0.003
+           weight_decay: 0.001
+         prototype:
+           lr: 0.003
+       joint:
+         name: adam
+         checkpoint: ''
+         backbone:
+           lr: 0.0001
+           weight_decay: 0.01
+         addon:
+           lr: 0.003
+           weight_decay: 0.01
+         prototype:
+           lr: 0.003
+         scheduler:
+           name: plateau
+           metric: val.balanced_accuracy
+           factor: 0.5
+           patience: 10
+           threshold: 0.01
+           threshold_mode: abs
+           cooldown: 10
+           min_lr: 1.0e-08
+       last_layer:
+         name: adam
+         checkpoint: ''
+         lr: 0.0001
+   log:
+     savedir: ''
+     track:
+       every: 1
+     checkpoint:
+       every: 50
+       model: true
+       optimizer: false
+     diagnose:
+       every: 50
+       weights: true
+       gradients: true
+     wandb:
+       enabled: false
+       entity: bahngmc-duke-university
+       project: ripe-overfit-sweep
+   ```
+
+   **Top level**
+   - `name`: the run directory under `saved/`. Empty means a timestamp is generated. A name that already exists is refused, so a run is never overwritten. `setup/cfg/__init__.py`: `Config.__init__`, `Config._create_name`.
+   - `seed`: seeds `random`, NumPy and torch (CPU and CUDA), and is copied to `run.dataset.seed`, which seeds the stratified split and the label balancing. `setup/cfg/__init__.py`: `Config.set_seed`.
+   - `n_gpus`: `0` runs on CPU, `1` on `cuda:0`. `>1` marks the run as distributed, which `main.py` does not implement. `main.py`: `main`; `setup/cfg/__init__.py`: `Config._set_distributed_status`.
+
+   **`run.dataset`**: read by `src/dataset/__init__.py`: `init_dataset`, `init_dataloader`, and the dataset's factory (`src/dataset/bioscan.py`: `bioscan1m`, `_bioscan`).
+   - `name`: which dataset factory to call (`bioscan1m`, `bioscan5m`, `caninv`, `cub200`, …). `init_dataset`.
+   - `shape`: images are resized to this. It must match `model.img_size`; `scripts/check_sweep_spec.py` checks it. `_bioscan`.
+   - `min_samples`: labels with fewer rows are dropped before splitting. Changing it changes the class count, so `model.num_classes` and `prototype_shape[0]` must follow. `_bioscan`.
+   - `rank`: the taxonomic rank that is the label (`order`, `family`, `subfamily`, `genus`, `species`). Also changes the class count. `_bioscan`.
+   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`; ImageNet's here, matching the pretrained trunk. `_bioscan`.
+   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. BIOSCAN takes `crop` (minimum `RandomResizedCrop` scale), `hflip` and `vflip` (probabilities), `rotation` (degrees), `perspective`, and `color_jitter` (kept mild: pigment is taxonomically informative). `src/dataset/bioscan.py`: `augmentations`.
+   - `balance`: resample the training rows so every label is equally represented, keeping the split's size; val, test and push keep the real frequencies. `src/dataset/bioscan.py`: `balance_samples`.
+   - `split`: train/val/test fractions. The benchmark's own partition columns are not used; the split is stratified by label from these ratios and the seed. `src/dataset/split.py`: `stratified_indices`.
+   - `<split>.subsample`: fraction of train, val and test to keep, in `(0, 1]`. The push split is the train images seen without augmentation, so it is subsampled like train to keep its indices aligned: **`push.subsample` is not read.** `init_dataset`.
+   - `<split>.batch_size`, `<split>.num_workers`, `<split>.pin_memory`, `<split>.persistent_workers`: per-split `DataLoader` settings, including `push`; without a `push` block the push loader uses train's. `init_dataloader`.
+   - `train.shuffle`, `push.shuffle`: **not read.** Train is always shuffled; push, val and test never are, so a push-batch position maps back to a fixed image. `init_dataloader`.
+
+   **`run.epoch` and the schedule**: read by `src/trainer/protopnet.py`: `ProtoPNetTrainer.__init__`, `ProtoPNetTrainer.run`.
+   - `epoch`: the epoch to start from; `0` for a fresh run, and set from the checkpoint on `--resume`. `setup/cfg/__init__.py`: `Config._prepare_cfg_from_checkpoint`.
+   - `warm_epochs`: stage 1 trains only the add-on layers and prototypes, with the trunk frozen.
+   - `joint_epochs`: stage 2 trains trunk, add-on and prototypes together.
+   - `push_every`: every Nth joint epoch is a push *instead of* a training epoch: each prototype is projected onto the latent patch of its own class that is closest to it. Training then continues from the pushed prototypes, and the model is pushed once more after the last joint epoch.
+   - `last_only_epochs`: stage 3 trains only the last layer, on the final pushed prototypes.
+   - `convergence` (optional; `metric`, `min_delta`, `patience`, `goal`): early stopping on a plateau. Absent, or patience 0, never fires. `src/trainer/base.py`: `Convergence`.
+   - `push_visualize_every` (optional, default 1): draw prototype panels at every Nth push; they go to wandb only. `ProtoPNetTrainer.__init__`.
+
+   **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name`, and by `src/model/protopnet.py`: `ProtoPNet.__init__`. The same `name` picks the trainer (`src/trainer/base.py`: `Trainer.__new__`).
+   - `name`: `protopnet` here; also `prototree`, `tesnet`, `deformable_protopnet`, and the plain classifiers.
+   - `checkpoint`: path to a whole-model `model.pt` to load; empty to build fresh. `init_model`.
+   - `backbone`: the trunk (`resnet18`…`resnet152`, `vgg*`, `densenet*`, `convnext_*`, `geneticcnn`), built with its ImageNet weights and no head. `ProtoPNet.__init__`.
+   - `backbone_checkpoint`: a staged classifier trunk (`saved/backbones/<dataset>_<arch>/model.pt`) loaded over the ImageNet weights. Its classifier head is dropped and the remaining keys must match the trunk exactly, or construction fails. `ProtoPNet.__init__`.
+   - `img_size`: the input size. **Not used by the model**; `scripts/check_sweep_spec.py` compares it with `run.dataset.shape`.
+   - `prototype_shape`: `[P, D, 1, 1]`: P prototypes of D channels, each a single latent patch. P must be a multiple of `num_classes`; prototype j belongs to class ⌊j / (P / K)⌋. `ProtoPNet.__init__`.
+   - `num_classes`: K, the number of labels after `min_samples` and `rank`. `ProtoPNet.__init__`.
+   - `num_addon_layers` (default 2), `include_sigmoid` (default true): the 1×1 add-on stack between trunk and prototypes. `src/model/activations.py`: `build_addon_layers`.
+
+   **`run.loss`**: the coefficients of `ce·CE + cluster·cluster_cost + separation·separation_cost + l1·l1_cost`. Read by `ProtoPNetTrainer.__init__` and applied in `ProtoPNetTrainer._train`.
+   - `ce`: weight of the cross-entropy, computed with `F.cross_entropy` at the default mean reduction.
+   - `cluster`: weight of the mean distance from each image to its nearest same-class prototype; positive pulls them together.
+   - `separation`: weight of the mean distance to the nearest other-class prototype; negative pushes those apart.
+   - `l1`: weight of the mean absolute last-layer weight to wrong-class prototypes. A mean rather than a sum, so one coefficient means the same at any prototype count.
+   - `name`, `label_smoothing`: **no effect on the prototype models.** `init_loss` builds a `CrossEntropy` from them, but `ProtoPNetTrainer` never calls it; its cross-entropy has no label smoothing. They apply only to the plain classifiers. `src/loss/loss.py`: `init_loss`.
+
+   **`run.optimizer`**: one optimizer per stage, each with a parameter group per part of the model. Read by `src/optimizer/__init__.py`: `init_optimizer`.
+   - `warm`, `joint`, `last_layer`: the three stages. `name` is `adam` or `adamw`; `checkpoint` is the stage's optimizer file to restore, set automatically on `--resume`.
+   - `<stage>.backbone`, `.addon`, `.prototype`: `lr` and `weight_decay` for that group (prototypes take no weight decay). `warm` has no `backbone` group: the trunk is frozen there. `last_layer` has one `lr`.
+   - `joint.scheduler` (optional; `name: plateau | step | none`, `metric`, `factor`, `patience`, `threshold`, `threshold_mode`, `cooldown`, `min_lr`): lr decay for the joint stage only. Thresholds are absolute by default because ProtoPNet's val accuracy oscillates by about a point near convergence, which torch's relative default would read as constant improvement. `src/optimizer/scheduler.py`: `init_scheduler`.
+
+   **`log`**: read by `src/logger.py`: `Logger`.
+   - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
+   - `track.every`: **not read**; metrics are written to `<epoch>/metrics.json` (and wandb) every epoch. `Logger.save`.
+   - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` and, for the prototype models, `warm_optimizer.pt`, `joint_optimizer.pt` and `last_layer_optimizer.pt`, every N epochs. `--resume` only restarts from an epoch that has all four. `Logger.save`.
+   - `diagnose.every`, `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. Optionally `diagnose.save_local`, `diagnose.sample` (the classifiers' `batch_prediction.png`) and `diagnose.explain` (the prototype models' `explanation.png`, the teaser figures). `Logger.save`.
+   - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
+   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
+
+### What the other families add
+
+   - **ProtoTree** (`setup/cfg/prototree/`; `src/model/prototree.py`: `ProtoTree.__init__`, `src/trainer/prototree.py`: `ProtoTreeTrainer.__init__`). The model swaps `prototype_shape` for `depth` (a complete binary tree with 2^depth − 1 branches, one prototype each), `proto_channels` (the add-on width; `0` keeps the trunk's), `num_addon_layers` and `include_sigmoid: false`, `k_for_topk` (a prototype's similarity is the mean of its k strongest patches), `log_probabilities`, `pruning_threshold` and `disable_derivative_free_leaf_optim`. The loss is `nll`, `cluster`, `variability` and `orthogonality` (no `ce`, `separation` or `l1`). Push moves under a `push` block: `every`, `in_place` (false: pushes are evaluated on a projected copy and training continues from the unpushed prototypes), `prune`, `visualize`, `visualize_every`. Each optimizer stage adds `backbone_override` (`layers`, `lr`, `weight_decay`: trunk layers trained from the warm stage on), and `adamw` reads `eps` and a stage-wide `weight_decay`. `last_only_epochs` defaults to 0.
+   - **TesNet** (`setup/cfg/tesnet/`; `src/trainer/tesnet.py`: `TesNetTrainer.__init__`). Adds `loss.orthogonality` and `loss.orthogonality_class_major`, and the Grassmannian separation term `loss.grassmannian_orthogonality`, `grassmannian_method`, `grassmannian_mini_batch`.
+   - **Deformable ProtoPNet** (`setup/cfg/deformable/`; `src/trainer/deformable.py`: `DeformableTrainer.__init__`, `src/model/deformable.py`). Adds `model.prototype_dilation`, `loss.offset_l2` and `offset_l2_target` (the penalty on how far the parts move), an extra pre-joint stage `warm_pre_offset_epochs` with its own `optimizer.warm_pre_offset` block, and a `joint.offset` group for the offset predictor, which trains only in the joint stage.
+   - **ALP** (`setup/cfg/alp/`, run by `train_alp.py`: `main`). Fuses a trained image tree and genetic tree: `image_tree` / `genetic_tree` (each a `config` and `checkpoint`), `base_modality`, `modality_threshold` (the leaf-accuracy threshold t that assigns each node a modality), `tau` (the magnitude the modality weights start at), `init_split`, `epochs`, `lr` per group, `loss` (`nll`, `cluster`, `variability`, `orthogonality`, `routing`, `modality_depth`), `project`, and `dataset_override` for the loaders.
+   - **CAL** (`setup/cfg/cal/`, run by `train_cal.py`: `main`). Fuses an image and a genetic ProtoPNet: `image_model` / `genetic_model`, `modality_init`, `alpha` (the conformal level), `per_class_delta`, `epochs`, `lr`, `loss` (`modality`, `margin`, `predictor`), `report_alphas`, and `dataset_override`.
+   - **`_best` configs.** `protopnet_resnet50_bioscan1m_best.yml` and `prototree_resnet34_bioscan1m_best.yml` are the base configs with only the values the sweeps sampled for the staged models; they are what the teaser commands train.
+
+# Run
+
+## A single run
+
+   ```
+   # train from scratch
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet50_bioscan1m.yml
+
+   # continue a run from its newest epoch that saved the model and every optimizer
+   python main.py --cfg saved/<name>/cfg.yml --resume
+
+   # print a CPU/GPU bottleneck report at the end
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet50_bioscan1m.yml --profile
+
+   # the "this looks like that" figure for a finished run or a staged model
+   python scripts/explain.py --run saved/<name>
+
+   # the multimodal models have their own drivers
+   python train_alp.py --cfg setup/cfg/alp/alp_bioscan1m.yml
+   python train_cal.py --cfg setup/cfg/cal/cal_bioscan1m.yml
+   ```
+   Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json` and any checkpoints and figures. The prototype models need their trunk staged under `saved/backbones/` first; `scripts/stage_backbone.py` copies a finished classifier run there with its provenance.
+
+## Dry runs
+
+   Before a config costs a cluster allocation, run it on a local GPU for a few epochs on 2% of the data, with checkpoints, diagnostics and wandb off:
+   ```
+   python scripts/dry_run.py --cfg setup/cfg/protopnet/protopnet_resnet50_bioscan1m.yml
+   python scripts/dry_run.py --cfg <cfg> --fit 32 64 128    # peak memory against batch size
+   ```
+   Exit 0 means it trained and logged a val metric. It answers "does this run and fit", not "is it accurate": at 2% of the data every metric is near chance.
+
 ## Debugging
 
-   Set `num_workers: 0` on every split in your config when running under a debugger, since
-   debugpy attaches a separate debug session to each forked DataLoader worker and breakpoints
-   in dataset code only land when that code runs in the main process.
+   Set `num_workers: 0` on every split in your config when running under a debugger, since debugpy attaches a separate debug session to each forked DataLoader worker and breakpoints in dataset code only land when that code runs in the main process.
 
-# Hyperparameter Sweeps
+## Hyperparameter Sweeps
 
    `sweep.py` drives [W&B sweeps](https://docs.wandb.ai/guides/sweeps). `main.py` deliberately takes only `--cfg`, so rather than passing sampled hyperparameters as arguments, each trial gets its own generated config file. A sweep spec names a base config and a search space over dot paths into it: 
    ```
-   name: mlp_mnist_lr              # sweep name; also the subdirectory trial configs land in
-   base_config: setup/cfg/mlp_mnist.yml
+   name: protopnet_resnet50_bioscan1m   # sweep name; also the subdirectory trial configs land in
+   base_config: setup/cfg/protopnet/protopnet_resnet50_bioscan1m.yml
    entity: "your-entity"
    project: "ripe"
 
    method: bayes                   # grid | random | bayes
    metric:
-     name: val.accuracy            # see the note on metric names below
+     name: val.balanced_accuracy   # see the note on metric names below
      goal: maximize
 
    parameters:                     # keys are dot paths into the trial config
-     run.optimizer.lr:
+     run.optimizer.joint.backbone.lr:
        distribution: log_uniform_values
-       min: 1.0e-5
-       max: 1.0e-2
-     run.dataset.augmentation.rotation:
-       values: [0, 10, 20]
+       min: 1.0e-6
+       max: 1.0e-4
+     run.loss.cluster:
+       values: [0.4, 0.8, 1.6]
    ```
    Put it in `setup/sweep/`, then create the sweep and run an agent in one go. You do not need the `wandb sweep` / `wandb agent` CLI; `sweep.py` calls the Python equivalents. 
    ```
    # create the sweep and run 10 trials
-   python sweep.py --cfg setup/sweep/mlp_mnist_lr.yml --count 10
+   python sweep.py --cfg setup/sweep/protopnet_resnet50_bioscan1m.yml --count 10
 
    # create it and print the id, without running anything
-   python sweep.py --cfg setup/sweep/mlp_mnist_lr.yml
+   python sweep.py --cfg setup/sweep/protopnet_resnet50_bioscan1m.yml
 
    # add another agent to an existing sweep (another terminal, or another machine)
-   python sweep.py --cfg setup/sweep/mlp_mnist_lr.yml --id <sweep id> --count 10
+   python sweep.py --cfg setup/sweep/protopnet_resnet50_bioscan1m.yml --id <sweep id> --count 10
    ```
    Trials run sequentially within one agent, so launch several agents against the same `--id` to parallelize.
 
-## Time budgets
+### Time budgets
 
    Two flags bound a sweep by wall clock, both in fractional hours. W&B itself only caps the *number* of runs (`run_cap`), so these are enforced locally. 
    ```
@@ -97,11 +332,11 @@
 
    Either flag on its own is enough to start an agent; with `--count` as well, whichever limit is reached first wins.
 
-## Running on one machine or many
+### Running on one machine or many
 
    An *agent* is one `sweep.py` process that pulls configs from the sweep's queue and runs them one at a time. To parallelize, run more agents against the same sweep id. There are two ways to do that.
 
-   ### A. Create the sweep and run it right away (one agent)
+#### A. Create the sweep and run it right away (one agent)
 
    With any of `--count`, `--walltime` or `--trialtime`, `sweep.py` creates the sweep and starts an agent in the same command:
    ```
@@ -113,7 +348,7 @@
    ```
    `--trialtime` on its own does not start an agent; it only sets the per-trial limit, so pair it with `--count` or `--walltime`. Use this form on a single GPU. It still prints the sweep id, so you can add more agents later with the commands in section B.
 
-   ### B. Create the sweep once, then run an agent on each of N nodes
+#### B. Create the sweep once, then run an agent on each of N nodes
 
    Use this when you have several interactive nodes, each with its own GPU (e.g. 6 nodes with one A5000 each).
 
@@ -140,7 +375,7 @@
    - **Budgets are per agent.** `--count` and `--walltime` bound one agent, not the whole sweep. Add `run_cap` to the spec to cap the total number of runs across all agents.
    - **Closing the sweep.** Agents ending does not close the sweep on the W&B side. Pass `--finish` to the last agent, or run `wandb sweep --stop <entity>/<project>/<id>`.
 
-## Notes
+### Notes
 
    - **Metric names are flattened.** `trainer.metrics` is nested as `{"train": {...}, "val": {...}}`, but the wandb client preserves nesting rather than producing a single addressable key, so `Logger.save` flattens it to `train.accuracy`, `val.accuracy`, and so on. Your sweep's `metric.name` must match one of those flat keys.
    - **Trials always log to wandb.** `sweep.py` forces `log.wandb.enabled: True` and overwrites `entity`/`project` from the spec, since a sweep with no reported metric has nothing to optimize. `wandb login` must have been run.
@@ -158,89 +393,121 @@
        ...
    ```
    A manual `--trial` invocation has no sweep id, so it falls back to `saved/sweep-<spec name>/` and still groups rather than scattering.
-   - **Watch coupled parameters.** Do not sweep anything that another field has to agree with — `run.dataset.shape` must match `model.in_size`, and `run.dataset.rank` / `min_samples` change the class count that `model.num_classes` (or `dimensions[-1]`) encodes. Nothing validates this, so the run will fail partway in.
-   - **Losses reduce by sum.** `CrossEntropy` uses `reduction='sum'`, so the gradient scales with batch size and a learning-rate range is only meaningful for a fixed `batch_size`. Rescale the range if you change it.
-
-# Some Design Choices
-
-   Here are some quick rues. 
-   1. The dataloader should be collated to return a dictionary rather than tuples. This makes it more flexible to accommodate datasets that may have one, two, or more inputs. 
-   2. Flattening data before forwarding into, say an MLP, should be done in the forward function of the `nn.Module` object. 
-
-## Multiple Models/Optimizers/Losses
-
-   If you need multiple models, either in the form of a model that contains a smaller model (such as a multimodal Prototree that contains an image and genetic unimodal prototrees), or multiple separate models (like a generator and discriminator for GANs) then you should create multiple instances under the relevant section. The same applies for losses and optimizers. 
-
-   For example, in a GAN, we can change it to something like this. 
-   ```
-   model: 
-     name: "gan" 
-     generator: 
-       hidden_dim: [64, 128, 256, 512]
-       activations: ["relu", "relu", "relu", "sigmoid"]
-     discriminator: 
-       hidden_dim: [512, 256, 128] 
-       activations: ["leaky_relu", "leaky_relu", "sigmoid"]
-   ```
-   Since these are two separate models, we can return a tuple of them 
-   ```
-   case "gan": 
-     generator = Generator(**cfg_model["generator"]) 
-     discriminator = Discriminator(**cfg_model["discriminator"]) 
-   ```
-   Or we can put them in a wrapper class called `GAN` or something, and then just return that 
-   ```
-   case "gan": 
-     gan = GAN(**cfg_model)
-   ```
+   - **Watch coupled parameters.** Do not sweep anything that another field has to agree with — `run.dataset.shape` must match `model.img_size`, `run.dataset.rank` / `min_samples` change the class count that `model.num_classes` encodes, and `model.prototype_shape[0]` must be a multiple of `num_classes`. `scripts/check_sweep_spec.py` (and the `check-sweep-spec` agent in `.claude/agents/`) checks these against the spec before anything launches; `main.py` itself only catches the prototype count.
+   - **Reductions differ by family.** The plain classifiers' `CrossEntropy` reduces by sum, so their gradient scales with batch size and an lr range is only meaningful at a fixed `batch_size`. The prototype trainers compute their classification term with `F.cross_entropy` / `F.nll_loss` at the default mean reduction, so for them a larger batch means fewer updates per epoch, not larger ones.
 
 
-   For example, for a multimodal prototree, 
+### The cluster workflow
+
+   Batches of sweeps on the Duke cluster go through the project skills and agent in `.claude/`: `check-sweep-spec` (an agent that validates a spec against its base config before launch), `launch-sweep`, `watch-sweeps`, `dry-run` and `clean-runs`. The scripts they drive (`launch_sweeps.sh`, `start_agents.sh`, `sweep_status.sh`, `best_metric.py`, `clean_runs.py`, `check_sweep_spec.py`) live in `scripts/`, so they reach the cluster checkout through the one central pull; batch manifests are in `setup/batch/`. `CLAUDE.md` records the operational details and the mistakes that have cost runs.
+
+# Design Choices
+
+### *A batch is a dictionary, not a tuple.*
+
+   Every dataset's collate returns `{"x": …, "y": …}`, plus extra keys for paired inputs (`"gen"` for a DNA barcode). Trainers read keys rather than tuple positions, so a dataset with one, two, or more inputs works without changing the trainer.
+
+### *The model flattens its own input.*
+
+   `torch.flatten(x, start_dim=1)` happens in the model's `forward`, not in the dataset or the trainer. The dataset then stays model-agnostic: the same MNIST loader feeds an MLP and a CNN.
+
+### *The config file is the only interface.*
+
+   `main.py` takes only `--cfg` (plus `--resume` and `--profile`), and every hyperparameter lives in the YAML. That is what lets `sweep.py` generate one config file per trial, and it makes every run reproducible from the `cfg.yml` saved in its run directory.
+
+### *Every run starts and ends with an evaluation-only pass.*
+
+   `main.py` calls `trainer.train(stage=Stage.EVAL)` before the first epoch and again before the test pass. EVAL runs the whole pipeline (data, forward, loss, logger) with no optimizer step and no epoch increment, so a broken config fails in seconds and epoch 0 records the untrained baseline. `train()` requires an explicit stage because a default once turned the "final evaluation" into an extra training epoch whose model was never saved.
+
+### *Shuffling is decided by the split, not the config.*
+
+   Train is always shuffled so batches are not correlated with dataset order. Val and test never are, so their metrics are reproducible and a batch position maps back to a fixed dataset index.
+
+### *Validation is a stratified carve-out of train.*
+
+   When a dataset publishes only a train/test partition, val is carved out of train stratified by label (`src/dataset/split.py`), seeded from the top-level `seed`. A plain random split skews small classes badly; Stanford Cars has about 40 images per class.
+
+### *Input normalization is stated in every config.*
+
+   Each config gives the `normalize` mean and std its model expects, and every image dataset applies it to every split. Changing to a backbone pretrained on other statistics is then a config edit, and the config can never silently disagree with what the data pipeline does.
+
+### *Optimizer settings are one block per training stage.*
+
+   A plain classifier trains one optimizer over every parameter, spelled `optimizer.all`. The prototype models train in stages with different parameter groups — warm (add-on and prototypes), joint (trunk, add-on and prototypes), last layer, plus Deformable ProtoPNet's pre-offset stage — so each stage is its own block under `optimizer`, named at the same level as `all` would be. The two shapes cannot be confused when reading or parsing a config, and `--resume` knows from the shape which optimizer files an epoch must hold.
+
+### *A model with several parts is one module with a nested config.*
+
+   A GAN's generator and discriminator live in one wrapper `nn.Module` (`GAN`, with `GAN.Generator` and `GAN.Discriminator` as nested classes), and the config nests the same way, as in the `gan` branch's `setup/cfg/gan_on_mnist.yml`:
    ```
    model:
-     name: "prototree"
+     name: "gan"
+     generator:
+       dimensions: [128, 256, 784]
+       normalizations: [True, True]
+       activations: ["relu", "sigmoid"]
+     discriminator:
+       dimensions: [784, 256, 128, 1]
+       normalizations: [False, True, False]
+       activations: ["relu", "relu", ""]
    ```
-   would be changed to something like 
-   ```
-   model: 
-     name: "multimodal_prototree" 
-     depth: 11 
-     image: 
-       name: "image_prototree" 
-       latent_dim: 2048
-     genetic: 
-       name: "genetic_prototree" 
-       latent_dim: 64
-   ```
-   So when you actually call `init_model()`, you would add an extra case argument where the input dictionary argument provides all the keyword arguments needed to construct the unimodal image and genetic prototrees. 
-   ```
-   case "mmptree": 
-     print("Loading Model: Multimodal ProtoTree")
-     model = MultimodalProtoTree(**cfg_model)
-   ```
+   `init_model` then needs one `case`, which passes each nested section to its part's constructor, and the whole model saves and loads as one checkpoint.
 
-   If you have multiple models/losses/optimizers, these will all have to be passed as arguments to the `Trainer` class. 
-   ```
-   train_dl, val_dl, test_dl = dataset.init_dataloader(cfg["dataset"])
-   model = run.model.init_model(cfg["run"]["model"]).to(device)
-   loss = run.loss.init_loss(cfg["run"]["loss"])
-   optimizer = run.optimizer.init_optimizer(cfg["run"]["optimizer"], model)
+### *Scalars are logged every epoch, tensors and figures periodically.*
 
-   trainer = run.Trainer(train_dl, val_dl, test_dl, model, loss, optimizer, device=device)
-   ```
-   Therefore, the constructor signature will change quite a bit depending on which model you're implementing. I still need to think of a better way to design this, perhaps using a Builder Pattern. idk tho
+   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms and figures are larger, so they run every `log.diagnose.every` epochs. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
 
-## Logging distributions, image samples, etc. 
+### *The head's input width is measured, not configured.*
 
-   Sometimes, you may want to see how the model's distribution evolves. All of these should be done in the logger. 
+   The CNN runs one dry forward pass of a zero tensor of shape `(1, in_channels, in_size, in_size)` through the conv stack and sizes its first head layer from the result. Editing the block list or the input size therefore cannot leave the head disagreeing with the conv stack. The probe runs in `eval()` mode so it does not fold itself into BatchNorm's running statistics.
 
-   All metrics that are floating point values (e.g. loss values, regularization values) should be saved every epoch. 
-   All data that are tensors should be saved periodically (e.g. model weights, gradients)
+### *A block keeps its spatial size; only pooling downsamples.*
 
-   
+   Every conv uses padding `kernel // 2`, so the output has the input's height and width, and the `pools` list alone decides the downsampling. The resolution at each block can be read straight off the config (32 → 16 → 8 here).
 
+### *A conv followed by BatchNorm has no bias.*
 
+   BatchNorm subtracts the batch mean of each channel, so a conv bias in front of it is cancelled exactly and only adds parameters. The conv is built with `bias=not normalize`.
 
+### *Kaiming initialization, with BatchNorm starting as the identity.*
 
+   Convs and linear layers use Kaiming-normal initialization for the ReLU-family activations, with zero biases, and every BatchNorm starts with weight 1 and bias 0. Activations then keep roughly unit scale through the stack at the start of training.
 
+### *Every trunk exposes the same interface.*
 
+   `ResNet`, `VGG` and `DenseNet` all provide `backbone()` (the feature extractor, a 7 × 7 map for a 224 px input), `out_channels`, `conv_info()` and `num_layers()`, and an optional `fc` head. A model built on top of a trunk, such as a prototype layer, then works with any of them, and reads the trunk's width from `out_channels` instead of scanning for the last convolution, which is wrong for a DenseNet (its last conv emits the growth rate, 32 channels, not the block's 1024).
+
+### *Pretrained weights load strictly.*
+
+   Loading a published checkpoint fails if any trunk weight is missing or left over; only the classifier head may stay unloaded. A lenient load hides key mismatches: the iNaturalist ResNet-50 checkpoint names its weights `backbone.*`, nothing matched, and every run "pretrained" on it was in fact trained from random initialization until this check went in. That checkpoint ends `layer4` in BBN's two parallel branches; the conventional-learning branch is loaded as `layer4.2` and the re-balancing branch is dropped, as ProtoTree does.
+
+### *Similarity is a cosine, computed as a 1×1 convolution of L2-normalised patches and prototypes.*
+
+   Once both sides are normalised along the channel axis, a 1×1 convolution *is* the cosine, so there is no (B, P, D, H, W) broadcast to materialise and no ‖x‖² + ‖p‖² − 2⟨x, p⟩ rewrite to be careful about. Normalising the prototypes rather than constraining them is what keeps push exact: a prototype set equal to a real patch scores cosine 1, whatever that patch's magnitude.
+
+### *A prototype is a single latent patch.*
+
+   `prototype_shape` must be `[P, D, 1, 1]`, and anything else is refused at construction. The cosine is taken over the channel dimension of one patch, so a prototype is a point in latent space, not a patch template, and its evidence in an image is one location. (Deformable ProtoPNet is the deliberate exception: its prototype is a small grid of parts whose positions are predicted per image.)
+
+### *ProtoTree's add-on stack has no sigmoid.*
+
+   A sigmoid puts every patch in the positive orthant, where all cosines crowd toward 1 and the routing probabilities lose their spread; the reference implementation refuses to build a tree with one. ProtoPNet keeps its sigmoid because its head is a learned linear layer, not a probability.
+
+### *The last layer starts at +1 for a prototype's own class and −0.5 elsewhere.*
+
+   `set_last_layer_incorrect_connection(-0.5)` runs at construction, and the initialisation is load-bearing: the source records that learning fails without it. The `l1` term then penalises the wrong-class weights for the rest of training.
+
+### *ProtoPNet pushes onto its own class; ProtoTree pushes onto any patch, and only on a copy.*
+
+   A ProtoPNet prototype belongs to a class, so it may only be projected onto images of that class, and the projected prototypes are what training continues from. A tree prototype belongs to a branch rather than a class, so it takes the strongest patch anywhere. And following the reference, ProtoTree never projects the model it is training: prototypes stay free vectors, and projection is an evaluation-time question about how much accuracy survives being pinned to real patches. `push.in_place` gives the destructive push instead.
+
+### *Accuracy is reported balanced, and ProtoTree's is hard-routed.*
+
+   BIOSCAN is long-tailed, so plain accuracy is dominated by the common labels; every trainer also reports balanced accuracy, the mean per-class recall, and the sweeps optimise it. A ProtoTree is read as an explanation by sending each image down one path to one leaf, so its headline number is hard-routed balanced accuracy; the soft mixture over all leaves is a different model and is not comparable.
+
+### *Only the training split is rebalanced.*
+
+   With `balance` on, train is resampled to a fixed quota per label — oversampling the tail, undersampling the head, at the split's original size — so the classifier cannot score well on raw frequencies while ignoring the tail. Val, test and push keep the real frequencies, so the metrics describe the actual distribution and push projects onto real images.
+
+### *Trunks are staged with their provenance, and load only on an exact key match.*
+
+   A prototype model starts from a classifier trained on the same data, copied (not symlinked: sweep directories get pruned) to `saved/backbones/<dataset>_<arch>/` with a `source.json` recording where it came from. `scripts/stage_backbone.py` is the only thing that writes it, because writing it by hand let three different schemas in; `scripts/audit_backbones.py` loads every staged trunk to keep it that way. On load the classifier head is dropped and the remaining keys must match the trunk exactly, so a mismatched checkpoint fails loudly instead of training on a half-random trunk.
