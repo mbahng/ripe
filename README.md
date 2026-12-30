@@ -1,12 +1,25 @@
-# \[Name\]
+# Supervised Classification
 
-   \[Abstract\]
+   The base template that every other branch builds on: an MLP, a CNN, and ResNets trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
-   Some teaser figures here. 
-   ![image](saved/fig/diagram.png)
+### MLP on MNIST
 
+   ```
+   python main.py --cfg setup/cfg/mlp_mnist.yml
+   ```
+   No figure yet.
 
-   Setup conda env. 
+### CNN on CIFAR-10
+
+   ```
+   python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
+   ```
+   No figure yet.
+
+# Setup
+
+## Environment
+
    ```
    # setting up uv
    uv venv --python=3.13
@@ -16,18 +29,158 @@
    uv pip install -r requirements.txt
    ```
 
-   Run example script to train MLP on MNIST. 
+## Config
+
+   A run is described entirely by one YAML file. This is `setup/cfg/mlp_mnist.yml`:
    ```
-   python main.py --cfg=setup/cfg/mlp_mnist.yml
+   name: ""
+   seed: 0
+   n_gpus: 0
+
+   run: 
+     dataset: 
+       name: "mnist"
+       shape: [28, 28]                 # must match model.dimensions[0] = 28*28
+       normalize:                      # MNIST is single-channel, so one value per key
+         mean: [0.1307]
+         std: [0.3081]
+       augmentation:                   # online, train split only. 0 disables a step.
+         rotation: 10                  # degrees
+         translate: 0.1                # max shift, as a fraction of width/height
+         scale: 0.1                    # zoom, +/- this fraction
+         shear: 5                      # degrees
+       split: [0.6, 0.2, 0.2]
+       train: 
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         persistent_workers: True
+         pin_memory: True
+       val: 
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         persistent_workers: True
+         pin_memory: True
+       test: 
+         subsample: 1.0
+         batch_size: 32
+         num_workers: 8
+         persistent_workers: True
+         pin_memory: True
+
+     epoch: 0
+     total_epochs: 10
+
+     model:
+       name: "mlp"
+       checkpoint: ""
+       dimensions: [784, 512, 256, 128, 64, 10] 
+       normalizations: [True, False, True, False, True] # ambiguous whether batch or layer, but clear depending on CV or NLP
+       activations: ["relu", "leaky_relu", "relu", "relu", "relu"]
+
+     loss: 
+       name: "ce"
+       label_smoothing: 0.01
+
+     optimizer: 
+       all:
+         name: "sgd"
+         checkpoint: "" 
+         lr: 1e-3
+         momentum: 0.0
+         betas: [0.9, 0.999]
+         weight_decay: 0.0
+
+   log:
+     savedir: ""
+     checkpoint: 
+       every: 1
+       model: True 
+       optimizer: True
+     diagnose: 
+       every: 1
+       save_local: True
+
+       weights: True 
+       gradients: True 
+       sample: True
+     wandb: 
+       enabled: False 
+       entity: "bahngmc-duke-university" 
+       project: ""
    ```
+
+   **Top level**
+   - `name`: the run directory under `saved/`. Empty means a timestamp is generated. A name that already exists is refused, so a run is never overwritten. `setup/cfg/__init__.py`: `Config.__init__`, `Config._create_name`.
+   - `seed`: seeds `random`, NumPy and torch (CPU and CUDA), and is copied to `run.dataset.seed`, which seeds the stratified train/val split. `setup/cfg/__init__.py`: `Config.set_seed`.
+   - `n_gpus`: `0` runs on CPU, `1` on `cuda:0`. `>1` marks the run as distributed, which `main.py` does not implement. `main.py`: `main`; `setup/cfg/__init__.py`: `Config._set_distributed_status`.
+
+   **`run.dataset`**: read by `src/dataset/__init__.py`: `init_dataset`, `init_dataloader`, and the dataset's own factory (`src/dataset/mnist.py`: `mnist`).
+   - `name`: which dataset factory to call (`mnist`, `cifar10`, `bioscan1m`, …). `init_dataset`.
+   - `shape`: images are resized to this. It must match what the model expects (`model.dimensions[0]` = 28 × 28 for this MLP); nothing checks it. `mnist`.
+   - `normalize.mean`, `normalize.std`: per-channel statistics applied to every split after `ToTensor`. There are no hidden defaults. `mnist`.
+   - `augmentation`: online, train split only, redrawn every epoch; `0` disables a step. The keys a dataset accepts are its own: MNIST takes `rotation` (degrees), `translate` and `scale` (fractions), `shear` (degrees). `src/dataset/mnist.py`: `augmentations`.
+   - `split`: train/val/test fractions. MNIST has no published val split, so val is carved out of train, stratified by label. `src/dataset/split.py`: `stratified_indices`.
+   - `<split>.subsample`: fraction of that split to keep, in `(0, 1]`. An extra split a dataset returns (BIOSCAN's `push`, a second view of the train images) is subsampled like train. `init_dataset`.
+   - `<split>.batch_size`, `<split>.num_workers`: per-split `DataLoader` settings. `init_dataloader`.
+   - `<split>.pin_memory`, `<split>.persistent_workers`: per-split `DataLoader` settings. `init_dataloader`.
+   - There is no shuffle key: train is always shuffled and val/test never are. `init_dataloader`.
+
+   **`run.epoch`, `run.total_epochs`**
+   - `epoch`: the epoch to start from; `0` for a fresh run, and set from the checkpoint on `--resume`. `setup/cfg/__init__.py`: `Config._prepare_cfg_from_checkpoint`.
+   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set. `src/trainer/supervised.py`: `SupervisedTrainer.run`; `main.py`: `main`.
+
+   **`run.model`**: read by `src/model/__init__.py`: `init_model`, which dispatches on `name`. Which trainer runs is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
+   - `name`: `mlp`, `cnn`, or a `resnet*` variant.
+   - `checkpoint`: path to a `model.pt` to load before training; empty for random init. `init_model`.
+   - `dimensions`: layer widths, input first and number of classes last. `src/model/mlp.py`: `MLP`.
+   - `normalizations`: one flag per layer; `True` adds a `BatchNorm1d` after that layer's `Linear`. `MLP`.
+   - `activations`: one per layer, by name (`relu`, `leaky_relu`, `""` for none, …). `MLP`; `src/utils.py`: `activation`.
+
+   **`run.loss`**: read by `src/loss/loss.py`: `init_loss`.
+   - `name`: `ce` (cross-entropy) or `mse`. Both reduce by **sum**, so the gradient scales with `batch_size`. `CrossEntropy`, `MSE`.
+   - `label_smoothing`: passed to `F.cross_entropy`. `CrossEntropy`.
+
+   **`run.optimizer.all`**: one optimizer over every parameter. Read by `src/optimizer/__init__.py`: `init_optimizer`.
+   - `name`: `sgd` or `adam`.
+   - `lr`, `weight_decay`: cast with `float()`, so `1e-3` works even though YAML reads it as a string.
+   - `momentum`: SGD only.
+   - `betas`: Adam only.
+   - `checkpoint`: path to an `optimizer.pt` to restore; set automatically on `--resume`.
+
+   **`log`**: read by `src/logger.py`: `Logger`.
+   - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
+   - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
+   - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
+   - `diagnose.every`: how often the diagnostics below run. `Logger.save`.
+   - `diagnose.save_local`: also write diagnostic figures into the epoch directory, not just to wandb. `Logger.save`.
+   - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
+   - `diagnose.sample`: the trainer's sample figure; for a classifier, a batch of val images with predicted and true labels, saved as `batch_prediction.png`. `SupervisedTrainer.predict_batch`, `Logger.save`.
+   - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric (e.g. `val.accuracy`) is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
+   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
+
+# Run
+
+## A single run
+
+   ```
+   # train from scratch
+   python main.py --cfg setup/cfg/mlp_mnist.yml
+
+   # continue a run from its newest epoch that saved both model.pt and optimizer.pt
+   python main.py --cfg saved/<name>/cfg.yml --resume
+
+   # print a CPU/GPU bottleneck report at the end
+   python main.py --cfg setup/cfg/mlp_mnist.yml --profile
+   ```
+   Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json` and any checkpoints and figures.
 
 ## Debugging
 
-   Set `num_workers: 0` on every split in your config when running under a debugger, since
-   debugpy attaches a separate debug session to each forked DataLoader worker and breakpoints
-   in dataset code only land when that code runs in the main process.
+   Set `num_workers: 0` on every split in your config when running under a debugger, since debugpy attaches a separate debug session to each forked DataLoader worker and breakpoints in dataset code only land when that code runs in the main process.
 
-# Hyperparameter Sweeps
+## Hyperparameter Sweeps
 
    `sweep.py` drives [W&B sweeps](https://docs.wandb.ai/guides/sweeps). `main.py` deliberately takes only `--cfg`, so rather than passing sampled hyperparameters as arguments, each trial gets its own generated config file. A sweep spec names a base config and a search space over dot paths into it: 
    ```
@@ -42,7 +195,7 @@
      goal: maximize
 
    parameters:                     # keys are dot paths into the trial config
-     run.optimizer.lr:
+     run.optimizer.all.lr:
        distribution: log_uniform_values
        min: 1.0e-5
        max: 1.0e-2
@@ -62,7 +215,7 @@
    ```
    Trials run sequentially within one agent, so launch several agents against the same `--id` to parallelize.
 
-## Time budgets
+### Time budgets
 
    Two flags bound a sweep by wall clock, both in fractional hours. W&B itself only caps the *number* of runs (`run_cap`), so these are enforced locally. 
    ```
@@ -73,11 +226,11 @@
 
    Either flag on its own is enough to start an agent; with `--count` as well, whichever limit is reached first wins.
 
-## Running on one machine or many
+### Running on one machine or many
 
    An *agent* is one `sweep.py` process that pulls configs from the sweep's queue and runs them one at a time. To parallelize, run more agents against the same sweep id. There are two ways to do that.
 
-   ### A. Create the sweep and run it right away (one agent)
+#### A. Create the sweep and run it right away (one agent)
 
    With any of `--count`, `--walltime` or `--trialtime`, `sweep.py` creates the sweep and starts an agent in the same command:
    ```
@@ -89,7 +242,7 @@
    ```
    `--trialtime` on its own does not start an agent; it only sets the per-trial limit, so pair it with `--count` or `--walltime`. Use this form on a single GPU. It still prints the sweep id, so you can add more agents later with the commands in section B.
 
-   ### B. Create the sweep once, then run an agent on each of N nodes
+#### B. Create the sweep once, then run an agent on each of N nodes
 
    Use this when you have several interactive nodes, each with its own GPU (e.g. 6 nodes with one A5000 each).
 
@@ -116,7 +269,7 @@
    - **Budgets are per agent.** `--count` and `--walltime` bound one agent, not the whole sweep. Add `run_cap` to the spec to cap the total number of runs across all agents.
    - **Closing the sweep.** Agents ending does not close the sweep on the W&B side. Pass `--finish` to the last agent, or run `wandb sweep --stop <entity>/<project>/<id>`.
 
-## Notes
+### Notes
 
    - **Metric names are flattened.** `trainer.metrics` is nested as `{"train": {...}, "val": {...}}`, but the wandb client preserves nesting rather than producing a single addressable key, so `Logger.save` flattens it to `train.accuracy`, `val.accuracy`, and so on. Your sweep's `metric.name` must match one of those flat keys.
    - **Trials always log to wandb.** `sweep.py` forces `log.wandb.enabled: True` and overwrites `entity`/`project` from the spec, since a sweep with no reported metric has nothing to optimize. `wandb login` must have been run.
@@ -137,86 +290,57 @@
    - **Watch coupled parameters.** Do not sweep anything that another field has to agree with — `run.dataset.shape` must match `model.in_size`, and `run.dataset.rank` / `min_samples` change the class count that `model.num_classes` (or `dimensions[-1]`) encodes. Nothing validates this, so the run will fail partway in.
    - **Losses reduce by sum.** `CrossEntropy` uses `reduction='sum'`, so the gradient scales with batch size and a learning-rate range is only meaningful for a fixed `batch_size`. Rescale the range if you change it.
 
-# Some Design Choices
+# Design Choices
 
-   Here are some quick rues. 
-   1. The dataloader should be collated to return a dictionary rather than tuples. This makes it more flexible to accommodate datasets that may have one, two, or more inputs. 
-   2. Flattening data before forwarding into, say an MLP, should be done in the forward function of the `nn.Module` object. 
+### *A batch is a dictionary, not a tuple.*
 
-## Multiple Models/Optimizers/Losses
+   Every dataset's collate returns `{"x": …, "y": …}`, plus extra keys for paired inputs (`"gen"` for a DNA barcode). Trainers read keys rather than tuple positions, so a dataset with one, two, or more inputs works without changing the trainer.
 
-   If you need multiple models, either in the form of a model that contains a smaller model (such as a multimodal Prototree that contains an image and genetic unimodal prototrees), or multiple separate models (like a generator and discriminator for GANs) then you should create multiple instances under the relevant section. The same applies for losses and optimizers. 
+### *The model flattens its own input.*
 
-   For example, in a GAN, we can change it to something like this. 
-   ```
-   model: 
-     name: "gan" 
-     generator: 
-       hidden_dim: [64, 128, 256, 512]
-       activations: ["relu", "relu", "relu", "sigmoid"]
-     discriminator: 
-       hidden_dim: [512, 256, 128] 
-       activations: ["leaky_relu", "leaky_relu", "sigmoid"]
-   ```
-   Since these are two separate models, we can return a tuple of them 
-   ```
-   case "gan": 
-     generator = Generator(**cfg_model["generator"]) 
-     discriminator = Discriminator(**cfg_model["discriminator"]) 
-   ```
-   Or we can put them in a wrapper class called `GAN` or something, and then just return that 
-   ```
-   case "gan": 
-     gan = GAN(**cfg_model)
-   ```
+   `torch.flatten(x, start_dim=1)` happens in the model's `forward`, not in the dataset or the trainer. The dataset then stays model-agnostic: the same MNIST loader feeds an MLP and a CNN.
 
+### *The config file is the only interface.*
 
-   For example, for a multimodal prototree, 
+   `main.py` takes only `--cfg` (plus `--resume` and `--profile`), and every hyperparameter lives in the YAML. That is what lets `sweep.py` generate one config file per trial, and it makes every run reproducible from the `cfg.yml` saved in its run directory.
+
+### *Every run starts and ends with an evaluation-only pass.*
+
+   `main.py` calls `trainer.train(stage=Stage.EVAL)` before the first epoch and again before the test pass. EVAL runs the whole pipeline (data, forward, loss, logger) with no optimizer step and no epoch increment, so a broken config fails in seconds and epoch 0 records the untrained baseline. `train()` requires an explicit stage because a default once turned the "final evaluation" into an extra training epoch whose model was never saved.
+
+### *Shuffling is decided by the split, not the config.*
+
+   Train is always shuffled so batches are not correlated with dataset order. Val and test never are, so their metrics are reproducible and a batch position maps back to a fixed dataset index.
+
+### *Validation is a stratified carve-out of train.*
+
+   When a dataset publishes only a train/test partition, val is carved out of train stratified by label (`src/dataset/split.py`), seeded from the top-level `seed`. A plain random split skews small classes badly; Stanford Cars has about 40 images per class.
+
+### *Input normalization is stated in every config.*
+
+   Each config gives the `normalize` mean and std its model expects, and every image dataset applies it to every split. Changing to a backbone pretrained on other statistics is then a config edit, and the config can never silently disagree with what the data pipeline does.
+
+### *Optimizer settings sit under an `all` key.*
+
+   One optimizer over every parameter is `optimizer.all`. The extra level lets a model that trains parameter groups on separate schedules (ProtoPNet's warm, joint, and last-layer phases) name those groups at the same level, without the two shapes being ambiguous to read or to parse.
+
+### *A model with several parts is one module with a nested config.*
+
+   A GAN's generator and discriminator live in one wrapper `nn.Module` (`GAN`, with `GAN.Generator` and `GAN.Discriminator` as nested classes), and the config nests the same way, as in the `gan` branch's `setup/cfg/gan_on_mnist.yml`:
    ```
    model:
-     name: "prototree"
+     name: "gan"
+     generator:
+       dimensions: [128, 256, 784]
+       normalizations: [True, True]
+       activations: ["relu", "sigmoid"]
+     discriminator:
+       dimensions: [784, 256, 128, 1]
+       normalizations: [False, True, False]
+       activations: ["relu", "relu", ""]
    ```
-   would be changed to something like 
-   ```
-   model: 
-     name: "multimodal_prototree" 
-     depth: 11 
-     image: 
-       name: "image_prototree" 
-       latent_dim: 2048
-     genetic: 
-       name: "genetic_prototree" 
-       latent_dim: 64
-   ```
-   So when you actually call `init_model()`, you would add an extra case argument where the input dictionary argument provides all the keyword arguments needed to construct the unimodal image and genetic prototrees. 
-   ```
-   case "mmptree": 
-     print("Loading Model: Multimodal ProtoTree")
-     model = MultimodalProtoTree(**cfg_model)
-   ```
+   `init_model` then needs one `case`, which passes each nested section to its part's constructor, and the whole model saves and loads as one checkpoint.
 
-   If you have multiple models/losses/optimizers, these will all have to be passed as arguments to the `Trainer` class. 
-   ```
-   train_dl, val_dl, test_dl = dataset.init_dataloader(cfg["dataset"])
-   model = run.model.init_model(cfg["run"]["model"]).to(device)
-   loss = run.loss.init_loss(cfg["run"]["loss"])
-   optimizer = run.optimizer.init_optimizer(cfg["run"]["optimizer"], model)
+### *Scalars are logged every epoch, tensors and figures periodically.*
 
-   trainer = run.Trainer(train_dl, val_dl, test_dl, model, loss, optimizer, device=device)
-   ```
-   Therefore, the constructor signature will change quite a bit depending on which model you're implementing. I still need to think of a better way to design this, perhaps using a Builder Pattern. idk tho
-
-## Logging distributions, image samples, etc. 
-
-   Sometimes, you may want to see how the model's distribution evolves. All of these should be done in the logger. 
-
-   All metrics that are floating point values (e.g. loss values, regularization values) should be saved every epoch. 
-   All data that are tensors should be saved periodically (e.g. model weights, gradients)
-
-   
-
-
-
-
-
-
+   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms and figures are larger, so they run every `log.diagnose.every` epochs. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
