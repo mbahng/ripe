@@ -34,14 +34,14 @@ This branch's model-family details for the generic sweep skills (`launch-sweep`,
   | ProtoTree densenet161 | 32 | 8.9 GB | fits |
   | ProtoTree densenet161 | **64** (the cluster's batch) | **14.88 GB** | **OOM here, fine on an A5000** |
 
-  vgg13_bn reads 6.3 / 12.0 / 15.0 GB at batch 32 / 64 / 128 and really does train at 128, where its own 32-to-64 slope predicts 23 GB: the 15.0 is the card. `torch.cuda.max_memory_allocated` runs 1 GB below nvidia-smi on a resnet and 5 GB below on a VGG; CLAUDE.md's **Batch sizes** has both columns.
+  vgg13_bn reads 6.3 / 12.0 / 15.0 GB at batch 32 / 64 / 128 and really does train at 128, where its own 32-to-64 slope predicts 23 GB: the 15.0 is the card. `torch.cuda.max_memory_allocated` runs 1 GB below nvidia-smi on a resnet and 5 GB below on a VGG; `.claude/docs/batch-sizes.md` has both columns.
 - **The staged backbone has to be on this machine.** `saved/backbones/` differs between mbarch and the cluster; a missing trunk fails at startup with `FileNotFoundError: saved/backbones/<dataset>_<arch>/model.pt` in 7 s. Fetch it (`scp dcc-cs-01:xt/ripe/saved/backbones/<name>/model.pt …`, one file per call), point `backbone_checkpoint` at one that is here, or pass `--random-trunk` for a memory-only measurement.
 - **Near-chance readings are expected:** at 2% of the data, `hard_balanced_accuracy` 0.0 and `nll` 6.2266 are normal, not the never-learned signature.
 
 ## clean-runs
 
 - **Ranking:** ProtoTree sweeps rank by `postpush_val.hard_balanced_accuracy` and the rest by `val.balanced_accuracy`. `postpush_val.*` exists only on push epochs, so a trial's rank comes from the push epochs alone.
-- **Named runs cited throughout CLAUDE.md** (`alpK_t0.9_reg`, `gpt_bio_I_1024`, `prototree_img_r34_d11`, …) must never be pruned.
+- **Named runs cited throughout `.claude/docs/`** (`alpK_t0.9_reg`, `gpt_bio_I_1024`, `prototree_img_r34_d11`, …) must never be pruned.
 - **Staged backbones:** staging copies rather than symlinks, so the artifact survives regardless, but keeping the source epoch named in `source.json` is what lets a staged score be re-derived.
 - **Five legacy trunks under `saved/backbones/resnet*_506` are unreferenced** and their source trials are already pruned. They are not sweep output and the script won't touch them; deleting them is a separate, explicit decision.
 

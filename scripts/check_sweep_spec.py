@@ -185,7 +185,7 @@ def main() -> int:
         print(f"  warn:  {w}")
     print("\nNot checkable here, check by hand:")
     print("  - is --trialtime sized off the SLOWEST configuration, not the mean?")
-    print("  - is the batch size inside the trunk's measured memory, per CLAUDE.md?")
+    print("  - is the batch size inside the trunk's measured memory, per .claude/docs/batch-sizes.md?")
   return 1 if failed else 0
 
 

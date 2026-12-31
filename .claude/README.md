@@ -44,6 +44,13 @@ In the diagrams, blue boxes run in the main session, orange are subagents, green
 
 <p align="center"><img src="diagrams/dry-run.png" width="546" alt="dry-run delegation diagram"></p>
 
+### `commit`
+
+1. *Procedure.* Commits the working tree, routing each change to `main` (shared machinery) or to this branch, then rebases every other branch onto the new `main` and pushes. On `prototype` it also keeps `CLAUDE.md` lean: implementation write-ups go to `docs/` and traps to `LESSONS.md`.
+2. *Repository details.* Extends the global `commit` skill; the branch model and the `prototype` restructure rule are in `.claude/skills/commit/SKILL.md`.
+3. *Why a skill.* It needs no decision from me mid-run, and a conflict is reported rather than resolved.
+4. *Why not an agent.* It acts on my working tree and pushes, which an agent in a fresh context should not.
+
 ## Agents
 
 ### `check-sweep-spec`
@@ -54,3 +61,16 @@ In the diagrams, blue boxes run in the main session, orange are subagents, green
 4. *Why not a skill.* As a skill it would check its own spec in that same session. It settles what the code can settle and hands the unresolved warnings back for the main session to bring to me.
 
 <p align="center"><img src="diagrams/check-sweep-spec.png" width="546" alt="check-sweep-spec delegation diagram"></p>
+
+## Docs
+
+The implementation write-ups that used to be in `CLAUDE.md`. Traps and lessons are in `LESSONS.md`.
+
+- [`docs/cluster.md`](docs/cluster.md): the cluster and the local mbarch machine, the launch recipe, staging backbones, resuming.
+- [`docs/forward-pass.md`](docs/forward-pass.md): what ProtoPNet, ProtoTree, ALP and CAL compute, and what the parameterisation costs.
+- [`docs/family-specifics.md`](docs/family-specifics.md): what each family needs from its sweep and config, and the TesNet and Deformable ProtoPNet port.
+- [`docs/batch-sizes.md`](docs/batch-sizes.md): measured peak memory per trunk, batch and family, and the batch sizes chosen.
+- [`docs/model-registry.md`](docs/model-registry.md): the best score of every trained model and every full-budget sweep, with spread.
+- [`docs/multimodal-alp.md`](docs/multimodal-alp.md): the multimodal ALP recipe, loss, and the t=0.9 ceiling experiments.
+- [`docs/cal.md`](docs/cal.md): CAL results, the deferral frontier, and why it is not smooth.
+- [`docs/readme-structure.md`](docs/readme-structure.md): how the README is laid out.

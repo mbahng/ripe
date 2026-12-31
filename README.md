@@ -2,7 +2,7 @@
 
    Interpretable "this looks like that" classifiers on BIOSCAN-1M (506 insect species): ProtoPNet, ProtoTree, TesNet and Deformable ProtoPNet, built on the classifier trunks from `main`, plus the multimodal image-and-DNA models (ALP, CAL) that fuse them.
 
-   Each figure is `scripts/explain.py` run on the trained model: four val images spread evenly over the val set, each under its prediction (green when right, red when wrong), followed by the prototypes the prediction rests on. For each prototype, "this" is the image under that prototype's activation, and "looks like that" is the training image the prototype comes from, boxed at the region that defines it. ProtoPNet, TesNet and Deformable ProtoPNet show their three largest contributions to the predicted class (similarity x last-layer weight); ProtoTree shows the three nodes on the image's hard-routed path whose prototype it resembles most. The trunks (`saved/backbones/bioscan1m_resnet{34,50}`) are staged classifier checkpoints, not downloads; see `CLAUDE.md`.
+   Each figure is `scripts/explain.py` run on the trained model: four val images spread evenly over the val set, each under its prediction (green when right, red when wrong), followed by the prototypes the prediction rests on. For each prototype, "this" is the image under that prototype's activation, and "looks like that" is the training image the prototype comes from, boxed at the region that defines it. ProtoPNet, TesNet and Deformable ProtoPNet show their three largest contributions to the predicted class (similarity x last-layer weight); ProtoTree shows the three nodes on the image's hard-routed path whose prototype it resembles most. The trunks (`saved/backbones/bioscan1m_resnet{34,50}`) are staged classifier checkpoints, not downloads; see `.claude/docs/cluster.md`, "Staging backbones".
 
 ### ProtoPNet (ResNet-50)
 
@@ -430,7 +430,7 @@
 
 ### The cluster workflow
 
-   Batches of sweeps on the Duke cluster go through the project skills and agent in `.claude/`: `check-sweep-spec` (an agent that validates a spec against its base config before launch), `launch-sweep`, `watch-sweeps`, `dry-run` and `clean-runs`. The scripts they drive (`launch_sweeps.sh`, `start_agents.sh`, `sweep_status.sh`, `best_metric.py`, `clean_runs.py`, `check_sweep_spec.py`) live in `scripts/`, so they reach the cluster checkout through the one central pull; batch manifests are in `setup/batch/`. `CLAUDE.md` records the operational details and the mistakes that have cost runs.
+   Batches of sweeps on the Duke cluster go through the project skills and agent in `.claude/`: `check-sweep-spec` (an agent that validates a spec against its base config before launch), `launch-sweep`, `watch-sweeps`, `dry-run` and `clean-runs`. The scripts they drive (`launch_sweeps.sh`, `start_agents.sh`, `sweep_status.sh`, `best_metric.py`, `clean_runs.py`, `check_sweep_spec.py`) live in `scripts/`, so they reach the cluster checkout through the one central pull; batch manifests are in `setup/batch/`. `.claude/docs/cluster.md` records the operational details and `.claude/LESSONS.md` the mistakes that have cost runs.
 
 # Design Choices
 

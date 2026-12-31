@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.model.protopnet import ProtoPNet  # noqa: E402
 from src.model.prototree import ProtoTree  # noqa: E402
 
-# CLAUDE.md, "Staging backbones": source.json keeps a checkpoint traceable after
+# .claude/docs/cluster.md, "Staging backbones": source.json keeps a checkpoint traceable after
 # its sweep dir is pruned. Two ways to identify the origin are equally good, and
 # demanding the first of a hand-run artifact is how this check first produced
 # false positives -- a model trained outside a sweep has no sweep or trial id.

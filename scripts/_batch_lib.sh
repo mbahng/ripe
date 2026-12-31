@@ -39,7 +39,7 @@ spec_metric() {
   awk '/^metric:/ {inm=1; next} inm && /^[^[:space:]]/ {inm=0} inm && /name:/ {print $2; exit}' "$1"
 }
 
-# Newest saved/sweep-*/ whose sweep.yml name matches this spec. CLAUDE.md:
+# Newest saved/sweep-*/ whose sweep.yml name matches this spec. `.claude/LESSONS.md`:
 # read sweep ids off disk, never off a tmux pane -- capture-pane returns only
 # the visible region, so a URL printed minutes ago is already gone.
 resolve_sweep_id() {

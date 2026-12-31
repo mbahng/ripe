@@ -13,7 +13,7 @@ The two methods are the two things `train_alp.py` and `train_cal.py` implement:
 - **ALP** (Abstention Learning ProtoTree): one fused ProtoTree whose every internal node routes on `σ(m_n)·s_n^(G) + (1 − σ(m_n))·s_n^(I)`. `σ(m)` weights **genetic** here. §3.2 and the `ℓ_total` equation.
 - **CAL** (Conformal Abstention Learning): class-wise logit ensemble of two ProtoPNets plus split conformal prediction on a learned genetic-logit predictor, to decide per sample whether genetics could flip the answer. `σ(m_j)` weights **image** — the opposite convention, in the same paper. §3.1.
 
-Everything we verified, contradicted or fixed against it is under **Multimodal (ALP)** and **CAL** in `CLAUDE.md`, including the two terms whose published equations and Table 10 ranges point opposite ways (`ℓ_var`, `ℓ_routing`), the `m_n = τ … m_n = τ` typo in the threshold rule, and two paper claims the reference code does not support (the split file is not a 60/20/20 re-split; the test set is 4478 samples, not 8,200). **Read `CLAUDE.md` before the paper** — the paper is the specification, but the deltas are where the work is.
+Everything we verified, contradicted or fixed against it is under **Multimodal (ALP)** and **CAL** in `.claude/docs/multimodal-alp.md` and `.claude/docs/cal.md`, including the two terms whose published equations and Table 10 ranges point opposite ways (`ℓ_var`, `ℓ_routing`), the `m_n = τ … m_n = τ` typo in the threshold rule, and two paper claims the reference code does not support (the split file is not a 60/20/20 re-split; the test set is 4478 samples, not 8,200). **Read `CLAUDE.md` before the paper** — the paper is the specification, but the deltas are where the work is.
 
 ## `2406.14675v1.pdf` — ProtoPNeXt
 
@@ -38,7 +38,7 @@ Worth having when arguing that a push is safe; not needed for day-to-day work.
 
 ## `../protopnext-image-genetic` — what we ported out of it, and when
 
-The reference implementation ProtoPNeXt descends from. `CLAUDE.md` records the audits of its ALP and CAL code; this section records the *ports*: which of its model families now exist here, from which files, at which commit, and how the equivalence was established.
+The reference implementation ProtoPNeXt descends from. `.claude/docs/multimodal-alp.md` and `.claude/docs/cal.md` record the audits of its ALP and CAL code; this section records the *ports*: which of its model families now exist here, from which files, at which commit, and how the equivalence was established.
 
 Every port follows the `port-protopnet-model` skill, so each one has a committed check that runs the reference's own modules side by side with ours. The reference's leaf modules (`activations`, `losses`, `prototype_layers`, `embedding`, `prediction_heads`) import directly in this repo's `.venv` with the checkout on `sys.path`; `protopnet.models.*` and `protopnet.train.*` do not, because they pull in `torchmetrics`. That is why every comparison is at component granularity and stops at the latent map — the trunk is the same torchvision code on both sides, so including it would test torchvision.
 
@@ -51,7 +51,7 @@ Both were ported on 2026-12-28. Both checks compare the whole forward pass — a
 
 **Which defaults a ported number came from.** Every reference entrypoint declares each hyperparameter twice, as a `@click.option` and as a signature default, and they disagree; click wins for a CLI run and the signature wins for the `run(**params)` path the reference's own sweep drivers use. `.claude/skills/port-protopnet-model/scripts/reference_defaults.py` resolves this per entrypoint. The conflict counts at `6a08b99` are TesNet 3, ST-ProtoPNet 5, Deformable 5, ProtoTree 7, multi-ProtoTree 8. Both ports here take the **signature** path, which is the one the published numbers came through, except for `num_addon_layers` on deformable (CLI 1 rather than signature 0, because 0 removes the sigmoid and leaves the latent map unbounded) — recorded in each config next to the value.
 
-**Three reference defects found by the checks**, all reproduced-or-refused deliberately rather than silently inherited; details in `CLAUDE.md` under **TesNet and Deformable ProtoPNet**.
+**Three reference defects found by the checks**, all reproduced-or-refused deliberately rather than silently inherited; details in `.claude/docs/family-specifics.md` under **TesNet and Deformable ProtoPNet**.
 
 **Still unported:** ST-ProtoPNet (`train_support_trivial.py`, `models/st_protopnet.py`) — two prototype banks over a shared trunk, plus `ClosenessLoss` and `DiscriminationLoss`. `.claude/skills/port-protopnet-model/references/families.md` costs it out.
 
@@ -59,6 +59,6 @@ Both were ported on 2026-12-28. Both checks compare the whole forward pass — a
 
 Not a driver, a one-off probe, kept because its **negative result is load-bearing**. It fits a small gate on richer per-sample state than a single confidence scalar — which leaf a sample reaches and that leaf's *known* validation accuracy, the routing margins along its path, and the usual posterior summaries — trained on val, evaluated on test.
 
-The result, recorded under **Per-sample deferral** in `CLAUDE.md`: logistic regression and gradient boosting over those features all **match plain `maxprob` and are worse at a 50% query rate**. With the oracle at 0.9687 at a 20% query rate against 0.8895 achieved, ~7.8 points sit in the deferral decision, and nothing in the image tree's internal state reaches them — its errors are confidently wrong. The ProtoPNet study reproduced this independently: a 64-unit MLP over the full 2530-dim prototype activation vector came out 1.5 points *worse* than maxprob.
+The result, recorded under **Per-sample deferral** in `.claude/docs/multimodal-alp.md`: logistic regression and gradient boosting over those features all **match plain `maxprob` and are worse at a 50% query rate**. With the oracle at 0.9687 at a 20% query rate against 0.8895 achieved, ~7.8 points sit in the deferral decision, and nothing in the image tree's internal state reaches them — its errors are confidently wrong. The ProtoPNet study reproduced this independently: a 64-unit MLP over the full 2530-dim prototype activation vector came out 1.5 points *worse* than maxprob.
 
 Keep it as the evidence that this avenue was tried properly, not waved away.

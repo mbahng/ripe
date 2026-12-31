@@ -11,7 +11,7 @@ What it keeps, per sweep:
   - inside a kept trial: epoch 0, every --every-th epoch, the best-val epoch,
     the epoch carrying the test metrics, and the last epoch
   - metrics.json everywhere -- it is tiny and it is what the model registry and
-    every accuracy claim in CLAUDE.md are rebuilt from
+    every accuracy claim in `.claude/docs/` are rebuilt from
 
 **Dry run by default.** --execute is required to delete anything, refuses while
 any job of yours is in the queue, and writes the plan to JSON first.
@@ -225,7 +225,7 @@ def main() -> int:
                   help="substring of a path never to touch; repeatable")
   ap.add_argument("--protect-from", type=Path,
                   help="file of trial paths to keep whole, one per line. Use it "
-                       "for the trials CLAUDE.md's model registry cites: they "
+                       "for the trials the model registry (`.claude/docs/model-registry.md`) cites: they "
                        "were picked by test accuracy, while this ranks by the "
                        "sweep's own val metric, so four of them fall outside "
                        "the top 3 and would otherwise go.")

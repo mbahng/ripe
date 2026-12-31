@@ -17,5 +17,5 @@ Multimodal_ProtoTree.pdf
 supp_this_looks_like_that.pdf
 *.pdf
 
-# One-off probe whose negative result is recorded in CLAUDE.md and docs/references.md
+# One-off probe whose negative result is recorded in .claude/docs/multimodal-alp.md and docs/references.md
 gate_experiment.py

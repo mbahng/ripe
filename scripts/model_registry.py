@@ -1,6 +1,6 @@
 """Scan saved/ and report the best val and test accuracy of every trained model.
 
-Builds the registry that CLAUDE.md's model table is generated from, so the
+Builds the registry that the model table in `.claude/docs/model-registry.md` is generated from, so the
 numbers there come from metrics.json rather than from prose that can go stale.
 
 Two things it gets right that a naive scan would not:
@@ -139,7 +139,7 @@ def scan_final(run: Path) -> dict | None:
   if key not in val:
     return None
   # final.json holds the FINAL epoch. The best val epoch and the success rate
-  # are only in history.json, which is why CLAUDE.md's 0.8077 for
+  # are only in history.json, which is why the registry's 0.8077 for
   # alpN_t0.9_balleaf did not match final.json's 0.8054.
   peak_val, success = val[key], None
   hp = run / "history.json"
