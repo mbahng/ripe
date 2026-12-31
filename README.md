@@ -11,12 +11,28 @@
    ```
    ![image](saved/fig/mnist.png)
 
+   | split | discriminator loss | generator loss |
+   |---|---|---|
+   | train | 16.0285 | -6.8798 |
+   | val | 6064.1453 | -5987.7839 |
+   | test | 6003.8755 | -6022.3536 |
+
+   Lowest val generator loss -5987.7839 at epoch 9 (the run's last epoch is 9); total time 42 s on an RTX 5070 Ti. Each loss is the sum of the per-batch losses over one pass, so it scales with the number of batches in the split: train, val and test are not comparable with each other, and the two losses of a GAN oppose each other, so neither says how good the samples are.
+
 ### Moons
 
    ```
    python main.py --cfg setup/cfg/gan_on_moons.yml
    ```
    ![image](saved/fig/moons.png)
+
+   | split | discriminator loss | generator loss |
+   |---|---|---|
+   | train | 151.5089 | -38.4038 |
+   | val | 114.8993 | -57.0169 |
+   | test | 114.4322 | -57.1569 |
+
+   Lowest val generator loss -67.2230 at epoch 0, the untrained generator (the run's last epoch is 9); total time 10 s on an RTX 5070 Ti. The criterion picks the untrained model because a GAN's losses do not rank epochs; the figure is the last epoch. Each loss is the sum of the per-batch losses over one pass, so it scales with the size of the split.
 
 # Setup
 
