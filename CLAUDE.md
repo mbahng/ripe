@@ -24,6 +24,7 @@
 - Layout follows `~/.claude/skills/_shared/code-structure.md`: config is the only interface, batches are dicts, figures are trainer methods named in `log.visualize`.
 - Write `1.0e-3`, not `1e-3`, in new YAML (the latter parses as a string).
 - `Logger` reads the top-level `log` block, not `run.log`.
+- `main.py` is the same file on every branch; a family hooks in through its trainer, logger or factories, never by editing it. This branch is exempt from the rule that a family keeps only its README teasers' configs, since the sweeps need theirs.
 
 ## Claude material
 
