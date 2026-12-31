@@ -11,7 +11,13 @@
    ```
    ![image](saved/fig/mnist.gif)
 
-   Lowest val loss 2.58e-04 at epoch 5 (the run's last epoch is 5); final epoch train 2.51e-04, val 2.58e-04, test 2.53e-04. Total time 3 min 9 s on an RTX 5070 Ti.
+   | split | loss |
+   |---|---|
+   | train | 2.51e-04 |
+   | val | 2.58e-04 |
+   | test | 2.53e-04 |
+
+   Lowest val loss 2.58e-04 at epoch 5 (the run's last epoch is 5); total time 3 min 9 s on an RTX 5070 Ti.
 
 ### Fashion MNIST
 
@@ -20,7 +26,13 @@
    ```
    ![image](saved/fig/fashionmnist.gif)
 
-   Lowest val loss 4.54e-04 at epoch 4 (the run's last epoch is 4); final epoch train 4.50e-04, val 4.54e-04, test 4.57e-04. Total time 3 min 47 s on an RTX 5070 Ti.
+   | split | loss |
+   |---|---|
+   | train | 4.50e-04 |
+   | val | 4.54e-04 |
+   | test | 4.57e-04 |
+
+   Lowest val loss 4.54e-04 at epoch 4 (the run's last epoch is 4); total time 3 min 47 s on an RTX 5070 Ti.
 
 ### CIFAR-10
 
@@ -29,7 +41,13 @@
    ```
    ![image](saved/fig/cifar10.gif)
 
-   Lowest val loss 1.05e-04 at epoch 97 (the run's last epoch is 100); final epoch train 1.11e-04, val 1.08e-04, test 1.06e-04. Total time 59 min 19 s on an RTX 5070 Ti. The val loss is flat from about epoch 10 (1.2e-04) while the samples keep improving, so the loss does not say when to stop; 100 epochs is a time budget, not a convergence point, and the gif shows scenes that are recognisable but still blurry at 32 × 32. The grid is drawn every 5 epochs because one grid is 1000 denoising steps.
+   | split | loss |
+   |---|---|
+   | train | 1.11e-04 |
+   | val | 1.08e-04 |
+   | test | 1.06e-04 |
+
+   Lowest val loss 1.05e-04 at epoch 97 (the run's last epoch is 100); total time 59 min 19 s on an RTX 5070 Ti. The val loss is flat from about epoch 10 (1.2e-04) while the samples keep improving, so the loss does not say when to stop; 100 epochs is a time budget, not a convergence point, and the gif shows scenes that are recognisable but still blurry at 32 × 32. The grid is drawn every 5 epochs because one grid is 1000 denoising steps.
 
 ### Flowers102
 
