@@ -2,7 +2,7 @@
 
    The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
-   Each figure is an animation of the `batch_prediction.png` a run writes every epoch, from the untrained epoch 0 up to the epoch with the best val accuracy: thirty val images spread evenly over the val set (the same ones every frame), each with its predicted class underneath, green when right and red when wrong. `analysis/make_gif.py` builds it from the `best_val.accuracy` link that `log.save_best` maintains. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so reruns vary by a few tenths of a point, because cuDNN's kernels are not deterministic.
+   Each figure is the `progress.gif` that `python main.py --cfg ...` writes into its run directory at the end of the run, copied into `saved/fig/` so it lives in the repo: the `batch_prediction.png` of every epoch from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
 
 ### MLP on MNIST
 
@@ -17,7 +17,7 @@
    | val | 0.9807 | 0.1383 |
    | test | 0.9830 | 0.1276 |
 
-   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 19.9 s on an RTX 5070 Ti.
+   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 24.2 s on an RTX 5070 Ti.
 
 ### CNN on CIFAR-10
 
@@ -28,11 +28,11 @@
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9964 | 0.0203 |
-   | val | 0.7128 | 1.5386 |
-   | test | 0.7153 | 1.5236 |
+   | train | 0.9968 | 0.0221 |
+   | val | 0.7126 | 1.4915 |
+   | test | 0.7111 | 1.4961 |
 
-   Best val accuracy 0.7128 at epoch 19 (the run's last epoch is 19); total time 17.6 s on an RTX 5070 Ti.
+   Best val accuracy 0.7131 at epoch 15 (the run's last epoch is 19); total time 21.6 s on an RTX 5070 Ti.
 
 ### VGG-16-BN on Flowers102
 
@@ -43,11 +43,11 @@
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 1.0000 | 0.0024 |
-   | val | 0.9059 | 0.3803 |
-   | test | 0.8876 | 0.4539 |
+   | train | 1.0000 | 0.0025 |
+   | val | 0.9020 | 0.3806 |
+   | test | 0.8875 | 0.4585 |
 
-   Best val accuracy 0.9176 at epoch 38 (the run's last epoch is 50); total time 316.0 s on an RTX 5070 Ti.
+   Best val accuracy 0.9137 at epoch 38 (the run's last epoch is 50); total time 6 min 2 s on an RTX 5070 Ti.
 
 ### ResNet-50 on CUB-200
 
@@ -58,11 +58,11 @@
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 1.0000 | 0.0012 |
-   | val | 0.7949 | 0.8440 |
-   | test | 0.8012 | 0.8554 |
+   | train | 0.9998 | 0.0015 |
+   | val | 0.7980 | 0.8142 |
+   | test | 0.8079 | 0.8239 |
 
-   Best val accuracy 0.8043 at epoch 29 (the run's last epoch is 30); total time 315.0 s on an RTX 5070 Ti.
+   Best val accuracy 0.8043 at epoch 27 (the run's last epoch is 30); total time 6 min 8 s on an RTX 5070 Ti.
 
 ### DenseNet-161 on Stanford Cars
 
@@ -73,11 +73,11 @@
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9994 | 0.0014 |
-   | val | 0.8712 | 0.4766 |
-   | test | 0.8657 | 0.5163 |
+   | train | 0.9992 | 0.0014 |
+   | val | 0.8828 | 0.4601 |
+   | test | 0.8663 | 0.5324 |
 
-   Best val accuracy 0.8761 at epoch 24 (the run's last epoch is 40); total time 1062.0 s on an RTX 5070 Ti.
+   Best val accuracy 0.8865 at epoch 24 (the run's last epoch is 40); total time 20 min 17 s on an RTX 5070 Ti.
 
 # Setup
 
