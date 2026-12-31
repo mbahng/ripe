@@ -6,7 +6,7 @@
 Rebuilds the run's trainer from its cfg.yml with the checkpoint loaded, checks the
 checkpoint by recomputing val accuracy (printed beside the value the run logged, when
 there is one), and saves explanation.png next to the checkpoint. The figure is the same
-explain_batch the logger draws under log.diagnose.explain.
+explain_batch the logger draws under log.visualize.explain_batch.
 """
 import argparse
 import json

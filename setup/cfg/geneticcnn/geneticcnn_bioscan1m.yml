@@ -92,13 +92,15 @@ log:
     every: 1
     model: True
     optimizer: True
+  visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    predict_batch:                  # 30 val images with their predicted class, green if right and red if wrong
+      every: 50
   diagnose:
     every: 50
     save_local: True
 
     weights: True
     gradients: True
-    sample: True
   wandb:
     enabled: False
     entity: "bahngmc-duke-university"

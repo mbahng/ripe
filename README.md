@@ -263,9 +263,12 @@
 
    **`log`**: read by `src/logger.py`: `Logger`.
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
-   - `track.every`: **not read**; metrics are written to `<epoch>/metrics.json` (and wandb) every epoch. `Logger.save`.
+   - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` and, for the prototype models, `warm_optimizer.pt`, `joint_optimizer.pt` and `last_layer_optimizer.pt`, every N epochs. `--resume` only restarts from an epoch that has all four. `Logger.save`.
-   - `diagnose.every`, `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. Optionally `diagnose.save_local`, `diagnose.sample` (the classifiers' `batch_prediction.png`) and `diagnose.explain` (the prototype models' `explanation.png`, the teaser figures). `Logger.save`.
+   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
+   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`. The prototype models also have `explain_batch`: the "this looks like that" figure, saved as `explain_batch.png`.
+   - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
+   - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
    - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
 
@@ -482,7 +485,7 @@
 
 ### *Scalars are logged every epoch, tensors and figures periodically.*
 
-   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms and figures are larger, so they run every `log.diagnose.every` epochs. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
+   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms run every `log.diagnose.every` epochs, and each figure on its own `log.visualize.<name>.every`, because they are larger. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
 
 ### *The head's input width is measured, not configured.*
 
