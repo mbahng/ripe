@@ -1,83 +1,38 @@
-# Supervised Classification
+# ProtoPNet and ProtoTree
 
-   The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
+   Interpretable "this looks like that" classifiers on CUB-200: ProtoPNet and ProtoTree on a ResNet-34 trunk, built on `main`'s config, dataset, logging, checkpointing and sweep machinery. Both train in three stages (a warm-up with the trunk frozen, a joint stage, a last-layer stage) with a push step that moves each prototype onto the nearest patch of a real training image.
 
-   Each figure is an animation of the `predict_batch.png` that a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). The gif is assembled afterwards from those saved frames, and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
+   Each figure is an animation of the `predict_batch.png` that a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). The gif is assembled afterwards from those saved frames, and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy (the negative log likelihood, for ProtoTree) per sample, without the cluster, separation and L1 terms; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val. Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic. The runs are short (36 epochs), so the accuracies are far below what these models reach when trained for hundreds. ProtoTree is the weaker of the two here for a further reason: a depth-6 tree has 64 leaves for 200 species, so each leaf has to cover several of them (the reference uses depth 9 on CUB-200), and it is far from converged after 36 epochs.
 
-### MLP on MNIST
+### ProtoPNet (ResNet-34) on CUB-200
 
    ```
-   python main.py --cfg setup/cfg/mlp_mnist.yml
+   python main.py --cfg setup/cfg/protopnet/protopnet_cub200.yml
    ```
-   ![image](saved/fig/mlp_mnist.gif)
+   ![image](saved/fig/protopnet_cub200.gif)
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9680 | 0.1754 |
-   | val | 0.9807 | 0.1383 |
-   | test | 0.9830 | 0.1276 |
+   | train | 0.8999 | 0.3197 |
+   | val | 0.6168 | 1.6524 |
+   | test | 0.6167 | 1.6130 |
 
-   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 24.2 s on an RTX 5070 Ti.
+   Best val accuracy 0.6168 at epoch 36 (the run's last epoch is 36); total time 6 min 25 s on an RTX 5070 Ti.
 
-### CNN on CIFAR-10
+### ProtoTree (ResNet-34, depth 6) on CUB-200
 
    ```
-   python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
+   python main.py --cfg setup/cfg/prototree/prototree_cub200.yml
    ```
-   ![image](saved/fig/cnn_cifar10.gif)
+   ![image](saved/fig/prototree_cub200.gif)
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9968 | 0.0221 |
-   | val | 0.7126 | 1.4915 |
-   | test | 0.7111 | 1.4961 |
+   | train | 0.0367 | 4.0233 |
+   | val | 0.0187 | 4.1226 |
+   | test | 0.0316 | 4.1169 |
 
-   Best val accuracy 0.7131 at epoch 15 (the run's last epoch is 19); total time 21.6 s on an RTX 5070 Ti.
-
-### VGG-16-BN on Flowers102
-
-   ```
-   python main.py --cfg setup/cfg/vgg/vgg16_bn_flowers102.yml
-   ```
-   ![image](saved/fig/vgg16_bn_flowers102.gif)
-
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 1.0000 | 0.0025 |
-   | val | 0.9020 | 0.3806 |
-   | test | 0.8875 | 0.4585 |
-
-   Best val accuracy 0.9137 at epoch 38 (the run's last epoch is 50); total time 6 min 2 s on an RTX 5070 Ti.
-
-### ResNet-50 on CUB-200
-
-   ```
-   python main.py --cfg setup/cfg/resnet/resnet50_cub200.yml
-   ```
-   ![image](saved/fig/resnet50_cub200.gif)
-
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9998 | 0.0015 |
-   | val | 0.7980 | 0.8142 |
-   | test | 0.8079 | 0.8239 |
-
-   Best val accuracy 0.8043 at epoch 27 (the run's last epoch is 30); total time 6 min 8 s on an RTX 5070 Ti.
-
-### DenseNet-161 on Stanford Cars
-
-   ```
-   python main.py --cfg setup/cfg/densenet/densenet161_cars.yml
-   ```
-   ![image](saved/fig/densenet161_cars.gif)
-
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 0.9992 | 0.0014 |
-   | val | 0.8828 | 0.4601 |
-   | test | 0.8663 | 0.5324 |
-
-   Best val accuracy 0.8865 at epoch 24 (the run's last epoch is 40); total time 20 min 17 s on an RTX 5070 Ti.
+   Best val accuracy 0.0247 at epoch 30 (the run's last epoch is 36); total time 4 min 40 s on an RTX 5070 Ti.
 
 # Setup
 
@@ -237,19 +192,55 @@
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric (e.g. `val.accuracy`) is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
    - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
 
+### What this family adds
+
+   ProtoPNet and ProtoTree (`setup/cfg/protopnet/`, `setup/cfg/prototree/`) train in three stages and read these keys on top of the ones above. The dataset must publish a push split (`cub200`, `bioscan1m` and `caninv` do); any other dataset raises when the trainer is built.
+
+   **`run.epoch`, `run.warm_epochs`, `run.joint_epochs`, `run.last_only_epochs`, `run.push_every`, `run.push_visualize`** (instead of `total_epochs`). `src/trainer/protopnet.py`: `ProtoPNetTrainer.run`.
+   - `warm_epochs`, `joint_epochs`, `last_only_epochs`: the three stage lengths. Warm trains the add-on layers, prototypes and last layer with the trunk frozen; joint trains everything; last-only trains the last layer after the final push. A run has `warm_epochs + joint_epochs + last_only_epochs` training epochs.
+   - `push_every`: push before every N-th epoch of the joint stage (`0` = only the final push). A push is not an epoch: it adds no epoch directory, and the epoch that follows it is trained as usual.
+   - `epoch`: the epoch to start from, which also decides the stage on `--resume`: stage boundaries are absolute epoch numbers, so a resumed run continues in whichever stage it stopped in.
+   - `push_visualize`: send the first 64 prototypes' activation overlays to wandb at every push; needs `log.wandb.enabled`.
+   - `dataset.push`: optional `batch_size`, `num_workers`, `pin_memory`, `persistent_workers` of the push loader; absent, it borrows `dataset.train`'s. The push split is the train images with the val/test pipeline, no augmentation. `src/dataset/__init__.py`: `init_dataloader`.
+
+   **`run.model`** (`name: protopnet`; `src/model/protopnet.py`: `ProtoPNet`)
+   - `backbone`: any trunk `init_model` builds with `num_classes: 0` that exposes `out_channels` and `conv_info()`, which today means `resnet18` … `resnet152`. Pretrained weights, loaded strictly, as for the classifiers.
+   - `img_size`: the input side length; it sets the receptive-field geometry and must equal `run.dataset.shape`, which the trainer asserts.
+   - `prototype_shape`: `[prototypes, dimension, 1, 1]`. The number of prototypes must be a multiple of `num_classes`; prototype `j` belongs to class `j // (prototypes / num_classes)`.
+   - `incorrect_strength`: the initial last-layer weight from a prototype to every class but its own (its own class starts at `+1`).
+   - `num_classes`: width of the last layer; it must match the dataset, which nothing checks.
+
+   **`run.model`** (`name: prototree`; `src/model/prototree.py`: `ProtoTree`)
+   - `backbone`, `img_size`, `num_classes`: as above.
+   - `depth`: a complete binary tree with `2^depth − 1` branches, one prototype each, and `2^depth` leaves.
+   - `hdim`: the prototype dimension.
+
+   **`run.loss`**: `src/loss/loss.py`: `init_loss`.
+   - `name: protopnet` returns the four terms of `ProtoPNetLoss`, weighted by `ce`, `cluster`, `separation` and `l1`; the objective is their weighted sum. The reference's `separation` is negative, so that term is maximised.
+   - `name: nll` (ProtoTree): the negative log likelihood of the leaf mixture, weighted by `ce`.
+   - Unlike the classifiers' `CrossEntropy`, these reduce by **mean** over the batch, so the learning rates are the reference's and do not scale with `batch_size`.
+
+   **`run.optimizer`**: one optimizer per stage instead of `all`. `src/optimizer/__init__.py`: `init_optimizer`.
+   - `warm.{addon,prototype}`, `joint.{backbone,addon,prototype}`: `lr` (and `weight_decay`, except for prototypes) of each parameter group. `warm` has no `backbone` group, since the trunk is frozen there. `last_layer.lr`: ProtoPNet's last layer, or ProtoTree's leaf distributions.
+   - `<stage>.name` is `adam`. `<stage>.checkpoint`: that stage's optimizer file to restore, set automatically on `--resume`.
+
+   **`log`**
+   - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` and `warm_optimizer.pt`, `joint_optimizer.pt`, `last_layer_optimizer.pt` every N epochs. `--resume` only restarts from an epoch that has all four. `Logger._save_checkpoint`.
+   - `visualize.predict_batch`: the classifiers' figure, drawn from the class scores. `ProtoPNetTrainer.predict_batch`.
+
 # Run
 
 ## A single run
 
    ```
    # train from scratch
-   python main.py --cfg setup/cfg/mlp_mnist.yml
+   python main.py --cfg setup/cfg/protopnet/protopnet_cub200.yml
 
    # continue a run from its newest epoch that saved both model.pt and optimizer.pt
    python main.py --cfg saved/<name>/cfg.yml --resume
 
    # print a CPU/GPU bottleneck report at the end
-   python main.py --cfg setup/cfg/mlp_mnist.yml --profile
+   python main.py --cfg setup/cfg/protopnet/protopnet_cub200.yml --profile
    ```
    Each run writes `saved/<name>/`: the resolved `cfg.yml`, `stdout.txt`, and one directory per epoch with `metrics.json` and any checkpoints and figures.
 
@@ -445,3 +436,19 @@
 ### *Pretrained weights load strictly.*
 
    Loading a published checkpoint fails if any trunk weight is missing or left over; only the classifier head may stay unloaded. A lenient load hides key mismatches: the iNaturalist ResNet-50 checkpoint names its weights `backbone.*`, nothing matched, and every run "pretrained" on it was in fact trained from random initialization until this check went in. That checkpoint ends `layer4` in BBN's two parallel branches; the conventional-learning branch is loaded as `layer4.2` and the re-balancing branch is dropped, as ProtoTree does.
+
+### *A prototype model trains in stages, each with its own optimizer.*
+
+   Warm-up, joint and last-layer training freeze and thaw different parts of the model and want different learning rates, so each stage has its own optimizer over its own parameter groups (`run.optimizer.warm`, `joint`, `last_layer`) and its own checkpoint file, rather than one `all` optimizer with a schedule. The trainer's `Stage` enum has one member per stage plus `EVAL`, and `train(stage=…)` freezes what the stage does not train, picks its optimizer and takes its step.
+
+### *A push is not an epoch.*
+
+   Pushing moves each prototype onto the nearest latent patch of a real training image; it is not gradient descent and it costs accuracy for a while afterwards. It adds no epoch directory and does not advance the epoch counter, so epoch `n` is always the `n`-th training pass and the stage boundaries (absolute epoch numbers) stay valid after a `--resume`. The old branch spent a push in place of a joint epoch, which made the counter lag the loop by one per push and broke resuming.
+
+### *The prototype losses reduce by mean.*
+
+   The classifiers reduce by sum, which ties the learning-rate range to the batch size. ProtoPNet's learning rates and the reference's cluster, separation and L1 coefficients were tuned under mean reduction, and the cluster and separation terms are means over samples by construction, so the prototype losses are means too and the reference numbers carry over unchanged. Every reported number is a per-sample mean.
+
+### *Prototypes are ordered by index, never by set iteration.*
+
+   A ProtoTree owns a prototype per branch. The branch-to-prototype map and the registered node list are built in index order, because iterating a Python set orders objects by hash, which changes from run to run and would load a checkpoint's prototypes into different branches.
