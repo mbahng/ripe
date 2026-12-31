@@ -1,0 +1,110 @@
+name: ""                          # run name. If empty, then uses current timestamp
+seed: 0
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+
+run:
+  dataset:
+    name: "cub200"
+    shape: [224, 224]             # must match model.img_size
+    normalize:                    # ImageNet stats, matching the pretrained trunk
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+    augmentation:                 # online, train split only. 0 disables a step.
+      crop: 0.8
+      hflip: 0.5                  # a mirrored bird is the same species
+      rotation: 0
+      shear: 0
+      perspective: 0
+      color_jitter: 0.1           # keep mild, plumage colour separates species
+    split: [0.6, 0.2, 0.2]        # CUB publishes train/test; val is carved out of train
+    train:
+      subsample: 1.0
+      batch_size: 32              # the (B, prototypes, D, H, W) distance tensor dominates memory, so keep batches small
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    push:                         # the push split is the train images without augmentation; optional, borrows train's block when absent
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    val:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+    test:
+      subsample: 1.0
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: True
+      pin_memory: True
+
+  epoch: 0                        # also where --resume continues, in whichever stage that falls
+  warm_epochs: 3                  # stage 1: add-on layers, prototypes and last layer; the trunk is frozen
+  joint_epochs: 30                # stage 2: everything
+  last_only_epochs: 3             # stage 3: the last layer only, after the final push
+  push_every: 6                   # push before every 6th epoch of the joint stage (0 = only the final push)
+  push_visualize: False           # send the first prototypes' activation overlays to wandb at each push; needs log.wandb.enabled
+
+  model:
+    name: "protopnet"
+    checkpoint: ""
+    backbone: "resnet34"          # any trunk with conv_info() and out_channels (the ResNets)
+    img_size: 224                 # input side length; sets the receptive-field geometry
+    prototype_shape: [2000, 128, 1, 1]  # (prototypes, prototype dimension, 1, 1); prototypes[0] must be a multiple of num_classes (10 per class)
+    num_classes: 200              # bird species
+    incorrect_strength: -0.5      # initial last-layer weight from a prototype to every class but its own (its own class starts at +1)
+
+  loss:
+    name: "protopnet"
+    ce: 1.0                       # weights of the four terms; the objective is their weighted sum, each a batch mean
+    cluster: 0.8
+    separation: -0.08             # negative: maximise the distance to the other classes' prototypes
+    l1: 1.0e-4                    # L1 norm of the last layer's weights
+
+  optimizer:
+    warm:
+      name: "adam"
+      checkpoint: ""
+      addon:
+        lr: 3.0e-3
+        weight_decay: 1.0e-3
+      prototype:
+        lr: 3.0e-3
+    joint:
+      name: "adam"
+      checkpoint: ""
+      backbone:
+        lr: 1.0e-4
+        weight_decay: 1.0e-2
+      addon:
+        lr: 3.0e-3
+        weight_decay: 1.0e-2
+      prototype:
+        lr: 3.0e-3
+    last_layer:
+      name: "adam"
+      checkpoint: ""
+      lr: 1.0e-4
+
+log:
+  savedir: ""                     # dummy, will be overridden by saved/<name>
+  checkpoint:
+    every: 5                      # model and the three stage optimizers
+    model: True
+    optimizer: True
+  save_best:                      # each entry states its direction: max or min
+    - val.accuracy: max           # links saved/<run>/best_val.accuracy to the best epoch
+  visualize:                      # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    predict_batch:                # 30 val images with their predicted class, green if right and red if wrong
+      every: 1
+  diagnose:
+    every: 5
+    weights: False                # histograms go to wandb only, which is off
+    gradients: False
+  wandb:
+    enabled: False
+    entity: ""
+    project: ""
