@@ -59,25 +59,46 @@ class Config:
       self._cfg["run"]["dataset"]["is_distributed"] = False 
       self._cfg["run"]["is_distributed"] = False 
 
+  # Which optimizer files a run of each shape writes, and the config key each one has to
+  # be loaded through. A single-stage run saves one optimizer.pt; the staged models
+  # (ProtoPNet, ProtoTree) save three named files, one per stage (src/logger.py).
+  # init_optimizer reads the checkpoint path from inside each stage block, so a path
+  # written anywhere else is never read and the stage silently restarts with cold moments.
+  _OPTIMIZER_CHECKPOINTS = {
+      "all": (("all", "optimizer.pt"),),
+      "staged": (("warm", "warm_optimizer.pt"),
+                 ("joint", "joint_optimizer.pt"),
+                 ("last_layer", "last_layer_optimizer.pt")),
+  }
+
   def _prepare_cfg_from_checkpoint(self): 
     """
     Does the following. 
     1. Looks through the previous run and finds the last epoch which has the model/optimizer saved. 
     2. Updates the current epoch in cfg
     3. Updates the model/optimizer path in cfg 
+
+    An epoch only counts if it holds the model *and* every optimizer file this run's
+    shape needs, so resuming never half-restores.
     """
-    # update current epoch, model/optimizer checkpoints  
-    # look at the dirs that have actual model and optimizer weights saved. 
+    run_dir = f"saved/{self['name']}"
+    optimizer_cfg = self["run"]["optimizer"]
+    shape = "all" if "all" in optimizer_cfg else "staged"
+    wanted = self._OPTIMIZER_CHECKPOINTS[shape]
+    required = {"model.pt", *(filename for _, filename in wanted)}
+
     dirs = [] 
-    for f in os.listdir(f"saved/{self['name']}"): 
+    for f in os.listdir(run_dir): 
       # epoch dirs only: skips wandb/ and the best_<metric> symlinks, which point at epoch dirs
-      if f.isdigit() and os.path.isdir(epoch_dir := f"saved/{self['name']}/{f}"):
-        if "model.pt" in os.listdir(epoch_dir) and "optimizer.pt" in os.listdir(epoch_dir): 
+      if f.isdigit() and os.path.isdir(epoch_dir := f"{run_dir}/{f}"):
+        if required <= set(os.listdir(epoch_dir)): 
           dirs.append(f) 
+    if not dirs:
+      raise Exception(f"No epoch of {run_dir} has all of {sorted(required)}, so there is nothing to resume from. A run is only resumable if it was saved with log.checkpoint.model and log.checkpoint.optimizer both true.")
     final_ep_dir = sorted(dirs)[-1]
-    self["run"]["model"]["checkpoint"] = f"saved/{self['name']}/{final_ep_dir}/model.pt"
-    # init_optimizer reads the checkpoint from the "all" block, so that is where it has to go
-    self["run"]["optimizer"]["all"]["checkpoint"] = f"saved/{self['name']}/{final_ep_dir}/optimizer.pt"
+    self["run"]["model"]["checkpoint"] = f"{run_dir}/{final_ep_dir}/model.pt"
+    for stage, filename in wanted:
+      optimizer_cfg[stage]["checkpoint"] = f"{run_dir}/{final_ep_dir}/{filename}"
     self["run"]["epoch"] = int(final_ep_dir)
 
   def post_init_override(self): 

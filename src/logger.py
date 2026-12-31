@@ -148,9 +148,14 @@ class Logger:
     if save_model:
       torch.save(model.state_dict(), os.path.join(epoch_save_dir, "model.pt"))
     if self.checkpoint.get("optimizer"):
-      # any trainer driven by a single torch optimizer saves it the same way; one with
+      # a staged trainer (ProtoPNet, ProtoTree) has one optimizer per stage
+      if hasattr(trainer, "warm_optimizer"):
+        torch.save(trainer.warm_optimizer.state_dict(), os.path.join(epoch_save_dir, "warm_optimizer.pt"))
+        torch.save(trainer.joint_optimizer.state_dict(), os.path.join(epoch_save_dir, "joint_optimizer.pt"))
+        torch.save(trainer.last_optimizer.state_dict(), os.path.join(epoch_save_dir, "last_layer_optimizer.pt"))
+      # any other trainer driven by a single torch optimizer saves it the same way; one with
       # several optimizers (e.g. a GAN) must say how they are saved before this is enabled
-      if isinstance(getattr(trainer, "optimizer", None), torch.optim.Optimizer):
+      elif isinstance(getattr(trainer, "optimizer", None), torch.optim.Optimizer):
         torch.save(trainer.optimizer.state_dict(), os.path.join(epoch_save_dir, "optimizer.pt"))
       else:
         raise ValueError(f"{type(trainer).__name__} has no single torch optimizer to checkpoint; set log.checkpoint.optimizer: False or save it explicitly.")
@@ -204,7 +209,7 @@ class Logger:
       old_dir = os.path.join(self.savedir, str(old).zfill(4))
       stale = []
       if old % self.checkpoint["every"] != 0:
-        stale += ["model.pt", "optimizer.pt"]
+        stale += ["model.pt", "optimizer.pt", "warm_optimizer.pt", "joint_optimizer.pt", "last_layer_optimizer.pt"]
       stale += [f"{name}.png" for name, every in self.visualize.items() if old % every != 0]
       for name in stale:
         if os.path.exists(os.path.join(old_dir, name)):
