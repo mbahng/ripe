@@ -36,6 +36,8 @@ After grouping by purpose as the global skill describes, tag each group **[main]
 
 - **[main]:** improvements to shared machinery that the family branch happened to need. Includes `Config` and its keys, `main.py`, `sweep.py`, the dataset, optimizer and logger code, `src/utils.py`, `src/profiler.py`, the base `Trainer` machinery, the supervised trunks (MLP, CNN, ResNet, VGG, DenseNet) and classification losses, the README sections on those, `.gitignore`, `CLAUDE.md`, `.claude/`, and refactors of a factory that make it easier to extend. A bug fix found while working on a family is [main] when the bug is in code that `main` has.
 - **[B]:** everything that defines the family: its `src/model/<family>*.py`, `src/trainer/<family>*.py`, its losses, its configs and sweep specs, its dataset if `main` lacks it, its README section, and the **registration lines** in shared files (a `case` in `init_model`, `init_loss` or `init_trainer`, or the `model.name` dispatch in `Trainer.__new__`), even though the file is shared.
+- **`main.py` is always [main] and identical on every branch.** A family branch never edits it. A family that needs a hook gets it from its trainer (`run`, the `Stage` enum with `EVAL`), the logger, or the factories. A `main.py` hunk on a family branch is a mistake: move it to `main` if every branch should have it, otherwise drop it.
+- **A family branch's configs are exactly the ones its README teasers run.** Under `setup/cfg/` it keeps `__init__.py` and the configs named by the `--cfg` commands in its README teaser section, and nothing else: the classifier configs and `template.yml` it inherited from `main` are deleted there (not on `main`). A new config on a family branch comes with its teaser (command, gif, table), and a config that no teaser runs is deleted. `prototype` is exempt: it keeps its sweep configs.
 - **Files missing from `main`** (check with `git cat-file -e main:<path>`) are [B] by default. If one is genuinely generic, say in the plan that adding it to `main` is a choice and why.
 - **Config keys** that a family adds to `Config` are [B]. A key every run now needs is [main].
 - **Decide by content, not by path.** A hunk that edits `src/trainer/base.py` to make a base method overridable is [main]. A hunk in the same file that imports `VAETrainer` is [B].
@@ -130,6 +132,7 @@ Report in the summary that `prototype` was restructured, with the line counts be
 git status --short                                     # only the files deliberately left out
 git log --oneline --graph main B <targets…> -n 40
 git merge-base --is-ancestor main <b> && echo ok       # for each rebased branch
+git diff --stat main <b> -- main.py                    # empty for every branch
 git worktree list                                      # no temporary worktrees left behind
 git status -sb                                         # after pushing: B matches origin
 ```

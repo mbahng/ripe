@@ -24,6 +24,7 @@
 - Layout follows `~/.claude/skills/_shared/code-structure.md`: config is the only interface, batches are dicts, plots are trainer methods returning figures, losses reduce by sum.
 - Write `1.0e-3`, not `1e-3`, in new YAML (the latter parses as a string).
 - Run names refuse to overwrite an existing `saved/<name>`.
+- `main.py` is the same file on every branch; a family hooks in through its trainer, logger or factories, never by editing it. A family branch keeps only the configs its README teasers run (see the `commit` skill).
 
 ## Claude material
 
