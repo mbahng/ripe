@@ -9,6 +9,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.patches import Rectangle
 import re
 import textwrap
 from torch.utils.data import Subset
@@ -162,8 +163,9 @@ class SupervisedTrainer(Trainer):
   def predict_batch(self, rows: int = 5, cols: int = 6):
     """
     Plot rows * cols val images as a grid, each with its predicted label as a caption
-    underneath, as a sanity check. The caption is green when the prediction is correct and
-    red when wrong, and is the class name when the dataset has a `classes` list. The images
+    underneath, as a sanity check. Every cell is one tile, image and caption together,
+    with a thick border and a translucent fill, green when the prediction is correct and
+    red when wrong; the caption is the class name when the dataset has a `classes` list. The images
     are spread evenly over the val set rather than taken from its first batch: val is never
     shuffled, and some datasets (CUB-200, Flowers102) store it ordered by class, so the
     first batch would show a single class. The same indices are drawn every epoch, so
@@ -178,7 +180,7 @@ class SupervisedTrainer(Trainer):
     pred_labels = self.model(x).argmax(dim=1)
     names = _class_names(ds)
 
-    fig, axes = plt.subplots(rows, cols, figsize=(1.8 * cols, 2.3 * rows))
+    fig, axes = plt.subplots(rows, cols, figsize=(1.9 * cols, 2.7 * rows))
     axes = np.asarray(axes).reshape(rows, cols)
 
     for k in range(n):
@@ -201,10 +203,19 @@ class SupervisedTrainer(Trainer):
       ax.axis('off')
 
       pred, true = pred_labels[k].item(), y[k].item()
-      ax.text(0.5, -0.04, _label_text(pred, names), fontsize=11, ha='center', va='top',
-              color='tab:green' if pred == true else 'tab:red', transform=ax.transAxes)
+      color = 'tab:green' if pred == true else 'tab:red'
+      # the tile: border and fill spanning the image and the caption beneath it, drawn
+      # behind the image, plus the same colour laid translucently over the image itself
+      ax.add_patch(Rectangle((-0.06, -0.34), 1.12, 1.40, transform=ax.transAxes, clip_on=False,
+                             facecolor=color, alpha=0.18, edgecolor='none', zorder=0))
+      ax.add_patch(Rectangle((-0.06, -0.34), 1.12, 1.40, transform=ax.transAxes, clip_on=False,
+                             fill=False, edgecolor=color, linewidth=3, zorder=3))
+      ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, facecolor=color, alpha=0.25,
+                             edgecolor='none', zorder=2))
+      ax.text(0.5, -0.06, _label_text(pred, names), fontsize=11, ha='center', va='top',
+              color='black', transform=ax.transAxes)
 
-    plt.tight_layout()
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.08, wspace=0.18, hspace=0.62)
     return fig
 
 def _class_names(ds):
