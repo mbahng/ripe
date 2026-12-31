@@ -47,8 +47,8 @@ class Logger:
     # a fixed epoch, so a sweep spends its budget elsewhere. Absent means never.
     self.abandon = cfg_log.get("abandon")
     # Optional. Flat metric keys whose best epoch gets a checkpoint and a best_<metric>
-    # symlink; see _update_best. An entry is "val.accuracy" (maximised) or
-    # {"val.average_loss": "min"}. Absent means no best tracking.
+    # symlink; see _update_best. Every entry names its direction explicitly:
+    # {"val.accuracy": "max"} or {"val.average_loss": "min"}. Absent means no best tracking.
     self.save_best = self._parse_save_best(cfg_log.get("save_best") or [])
     # The epoch a --resume restarted from: cfg.yml records its checkpoint paths, so
     # best-checkpoint cleanup must never delete it.
@@ -81,18 +81,19 @@ class Logger:
 
   @staticmethod
   def _parse_save_best(entries) -> dict:
-    """{metric: "max" | "min"} from log.save_best's list of "metric" or {"metric": mode} entries."""
+    """{metric: "max" | "min"} from log.save_best's list of {"metric": mode} entries; the mode is mandatory."""
     modes = {}
     for entry in entries:
       if isinstance(entry, str):
-        modes[entry] = "max"
-      elif isinstance(entry, dict) and len(entry) == 1:
+        raise ValueError(f"log.save_best: {entry!r} must say whether higher or lower is better, "
+                         f"as {{{entry}: max}} or {{{entry}: min}}")
+      if isinstance(entry, dict) and len(entry) == 1:
         (metric, mode), = entry.items()
         if mode not in ("max", "min"):
           raise ValueError(f"log.save_best: mode for {metric!r} must be 'max' or 'min', got {mode!r}")
         modes[metric] = mode
       else:
-        raise ValueError(f"log.save_best entries are 'metric' or {{metric: max|min}}, got {entry!r}")
+        raise ValueError(f"log.save_best entries are {{metric: max|min}}, got {entry!r}")
     return modes
 
   def _best_link(self, metric: str) -> str:
