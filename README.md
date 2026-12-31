@@ -2,7 +2,7 @@
 
    The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
-   Each figure is the `progress.gif` that `python main.py --cfg ...` writes into its run directory at the end of the run, copied into `saved/fig/` so it lives in the repo: the `batch_prediction.png` of every epoch from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
+   Each figure is an animation of the `predict_batch.png` that a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`), from the untrained epoch 0 up to the epoch with the best val accuracy (tracked by `log.save_best`, which also links `saved/<run>/best_val.accuracy` to that epoch). The gif is assembled afterwards from those saved frames, and copied into `saved/fig/` so it lives in the repo; the code itself writes only the frames. Each frame is thirty val images spread evenly over the val set, the same ones every epoch, each tile showing the image with its predicted class underneath, bordered and tinted green when right and red when wrong. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so a rerun varies by a few tenths of a point, because cuDNN's kernels are not deterministic.
 
 ### MLP on MNIST
 
@@ -158,13 +158,15 @@
        every: 1
        model: True 
        optimizer: True
+     save_best:                        # each entry states its direction: max or min
+       - val.accuracy: max
+     visualize:                        # one key per figure, named after the trainer method that draws it
+       predict_batch:
+         every: 1
      diagnose: 
        every: 1
-       save_local: True
-
        weights: True 
        gradients: True 
-       sample: True
      wandb: 
        enabled: False 
        entity: "bahngmc-duke-university" 
@@ -228,11 +230,10 @@
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
-   - `save_best` (optional): a list of flattened metrics, each with its direction stated, `{val.accuracy: max}` or `{val.average_loss: min}`; a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever one strictly improves, its epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) even if `checkpoint.every` skips it, and the symlink `saved/<run>/best_<metric>` is pointed at that epoch directory (e.g. `best_val.accuracy -> 0004`). A checkpoint written only for being best is deleted once no `best_*` link points at it, so each metric costs at most one extra checkpoint; periodic checkpoints are never deleted. `--resume` reads the current bests back from the links. `Logger._update_best`.
-   - `diagnose.every`: how often the diagnostics below run. `Logger.save`.
-   - `diagnose.save_local`: also write diagnostic figures into the epoch directory, not just to wandb. `Logger.save`.
+   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
+   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`.
+   - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
-   - `diagnose.sample`: the trainer's sample figure; for a classifier, a batch of val images with predicted and true labels, saved as `batch_prediction.png`. `SupervisedTrainer.predict_batch`, `Logger.save`.
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric (e.g. `val.accuracy`) is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
    - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. `Logger.__init__`.
 
@@ -419,7 +420,7 @@
 
 ### *Scalars are logged every epoch, tensors and figures periodically.*
 
-   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms and figures are larger, so they run every `log.diagnose.every` epochs. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
+   Losses and other scalar metrics go to `metrics.json` (and wandb) every epoch, so no epoch is ever missing from a curve. Weight and gradient histograms run every `log.diagnose.every` epochs, and each figure on its own `log.visualize.<name>.every`, because they are larger. All of it is done in the logger; figures are trainer methods that return a matplotlib figure, which the logger saves or uploads.
 
 ### *The head's input width is measured, not configured.*
 
