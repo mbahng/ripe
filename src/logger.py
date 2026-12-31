@@ -172,6 +172,21 @@ class Logger:
         if os.path.exists(path):
           os.remove(path)
 
+  def save_gif(self):
+    """
+    Called by main.py once the run is over: animate the per-epoch batch_prediction.png from
+    epoch 0 up to the best epoch of the first log.save_best metric, into saved/<run>/progress.gif.
+    Needs log.save_best and log.diagnose.{sample, save_local}, since those write the frames.
+    """
+    if not self._is_main_process() or not self.save_best:
+      return
+    if not (self.diagnose.get("sample") and self.diagnose.get("save_local")):
+      return
+    from analysis.make_gif import make_gif   # imported here: only a finished run needs PIL
+    metric = next(iter(self.save_best))
+    best = make_gif(self.savedir, metric, "batch_prediction.png", os.path.join(self.savedir, "progress.gif"))
+    print(f"progress.gif: epochs 0-{best} ({metric}) -> {self.savedir}/progress.gif")
+
   def _save_cfg(self, cfg):
     cfg_path = os.path.join(self.savedir, "cfg.yml")
     with open(cfg_path, "w") as f:
