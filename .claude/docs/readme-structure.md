@@ -17,8 +17,9 @@ The README is the full reference for a branch. `main`'s README is the model: eve
   1. a heading `### <Model> on <Dataset>`;
   2. the **exact command that reproduces it**, in a code block, with the real config path (`python main.py --cfg setup/cfg/<family>/<model>_<dataset>.yml`), so a reader can copy it. Check the path exists before writing it;
   3. the gif, `![image](saved/fig/<name>.gif)`;
-  4. the results table (train, val, test accuracy and loss);
-  5. one line: the best val accuracy and its epoch, the run's last epoch, and the total wall time with the GPU.
+  4. the results table of the run's final epoch, one row per split (train, val, test): `| split | accuracy | loss |` for a classifier, `| split | loss |` for a model with no accuracy (a flow, a diffusion model, a VAE, a language model), with the loss named in the header when it is not a plain cross entropy;
+  5. one line directly under it: the best val accuracy (or the lowest val loss) and its epoch, the run's last epoch, and the total wall time with the GPU, as `Best val accuracy 0.9137 at epoch 38 (the run's last epoch is 50); total time 6 min 2 s on an RTX 5070 Ti.`
+  Every teaser has both, on every branch. The numbers come from the run the gif shows, so rerun the command to fill them in rather than copying them from an earlier run. A branch whose teasers are staged models from a sweep, not runs of the command, says which sweep trial they are and omits the time.
 - The gifs live in `saved/fig/` (tracked). The code writes only the frames; the gif is assembled afterwards from the saved frames. Regenerate a gif and its table together by rerunning the command shown, so the numbers never come from a different run than the figure.
 - Pick teasers that span the family (one per model or trunk), cheapest first.
 
