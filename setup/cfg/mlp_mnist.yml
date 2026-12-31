@@ -1,6 +1,6 @@
 name: ""
 seed: 0
-n_gpus: 0
+n_gpus: 1                           # 0 = cpu, 1 = cuda:0, >1 = multi-gpu
 
 run: 
   dataset: 
@@ -63,6 +63,8 @@ log:
     every: 1
     model: True 
     optimizer: True
+  save_best:                        # each entry states its direction: max or min
+    - val.accuracy: max             # links saved/<run>/best_val.accuracy to the best epoch
   diagnose: 
     every: 1
     save_local: True

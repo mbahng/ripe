@@ -1,6 +1,6 @@
 name: ""                          # run name. If empty, then uses current timestamp
 seed: 0
-n_gpus: 0                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
 
 run:
   dataset:

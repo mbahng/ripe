@@ -65,6 +65,8 @@ log:
     every: 10
     model: True
     optimizer: True
+  save_best:                    # each entry states its direction: max or min
+    - val.accuracy: max         # links saved/<run>/best_val.accuracy to the best epoch
   diagnose:
     every: 1
     save_local: True

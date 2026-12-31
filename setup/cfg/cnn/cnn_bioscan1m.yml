@@ -1,6 +1,6 @@
 name: ""
 seed: 0
-n_gpus: 0
+n_gpus: 1                           # 0 = cpu, 1 = cuda:0, >1 = multi-gpu
 
 run:
   dataset:

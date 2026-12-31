@@ -2,72 +2,82 @@
 
    The base template that every other branch builds on: an MLP, a CNN, and ResNet, VGG and DenseNet trunks trained as classifiers, with the config, dataset, logging, checkpointing, and sweep machinery the other branches reuse.
 
-   Each figure is the `batch_prediction.png` a run writes at its last epoch: twelve val images spread evenly over the val set, each beside the predicted class, green when right and red when wrong. The table under it is that run's final epoch. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). The CPU runs (MLP, CNN) reproduce exactly; the GPU runs vary by a few tenths of a point between reruns, because cuDNN's kernels are not deterministic.
+   Each figure is an animation of the `batch_prediction.png` a run writes every epoch, from the untrained epoch 0 up to the epoch with the best val accuracy: thirty val images spread evenly over the val set (the same ones every frame), each with its predicted class underneath, green when right and red when wrong. `analysis/make_gif.py` builds it from the `best_val.accuracy` link that `log.save_best` maintains. The table under it is that run's final epoch, which can come after the best one, so its val accuracy can sit a little below the best. Loss is the cross-entropy per sample; the train numbers come from the closing evaluation pass over the train split, which is still augmented, so train accuracy can sit below val (as for the MLP). Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included. Every run is on the GPU (`n_gpus: 1`), so reruns vary by a few tenths of a point, because cuDNN's kernels are not deterministic.
 
 ### MLP on MNIST
 
    ```
    python main.py --cfg setup/cfg/mlp_mnist.yml
    ```
-   ![image](saved/fig/mlp_mnist.png)
+   ![image](saved/fig/mlp_mnist.gif)
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9676 | 0.1780 |
-   | val | 0.9787 | 0.1421 |
-   | test | 0.9832 | 0.1293 |
+   | train | 0.9680 | 0.1754 |
+   | val | 0.9807 | 0.1383 |
+   | test | 0.9830 | 0.1276 |
+
+   Best val accuracy 0.9807 at epoch 9 (the run's last epoch is 9); total time 19.9 s on an RTX 5070 Ti.
 
 ### CNN on CIFAR-10
 
    ```
    python main.py --cfg setup/cfg/cnn/cnn_cifar10.yml
    ```
-   ![image](saved/fig/cnn_cifar10.png)
+   ![image](saved/fig/cnn_cifar10.gif)
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 0.9910 | 0.0365 |
-   | val | 0.7088 | 1.5559 |
-   | test | 0.7105 | 1.5212 |
+   | train | 0.9964 | 0.0203 |
+   | val | 0.7128 | 1.5386 |
+   | test | 0.7153 | 1.5236 |
+
+   Best val accuracy 0.7128 at epoch 19 (the run's last epoch is 19); total time 17.6 s on an RTX 5070 Ti.
 
 ### VGG-16-BN on Flowers102
 
    ```
    python main.py --cfg setup/cfg/vgg/vgg16_bn_flowers102.yml
    ```
-   ![image](saved/fig/vgg16_bn_flowers102.png)
+   ![image](saved/fig/vgg16_bn_flowers102.gif)
 
    | split | accuracy | loss |
    |---|---|---|
    | train | 1.0000 | 0.0024 |
-   | val | 0.9049 | 0.3819 |
-   | test | 0.8873 | 0.4558 |
+   | val | 0.9059 | 0.3803 |
+   | test | 0.8876 | 0.4539 |
+
+   Best val accuracy 0.9176 at epoch 38 (the run's last epoch is 50); total time 316.0 s on an RTX 5070 Ti.
 
 ### ResNet-50 on CUB-200
 
    ```
    python main.py --cfg setup/cfg/resnet/resnet50_cub200.yml
    ```
-   ![image](saved/fig/resnet50_cub200.png)
+   ![image](saved/fig/resnet50_cub200.gif)
 
    | split | accuracy | loss |
    |---|---|---|
-   | train | 1.0000 | 0.0010 |
-   | val | 0.8055 | 0.8204 |
-   | test | 0.8074 | 0.8225 |
+   | train | 1.0000 | 0.0012 |
+   | val | 0.7949 | 0.8440 |
+   | test | 0.8012 | 0.8554 |
+
+   Best val accuracy 0.8043 at epoch 29 (the run's last epoch is 30); total time 315.0 s on an RTX 5070 Ti.
 
 ### DenseNet-161 on Stanford Cars
 
    ```
    python main.py --cfg setup/cfg/densenet/densenet161_cars.yml
    ```
-   ![image](saved/fig/densenet161_cars.png)
+   ![image](saved/fig/densenet161_cars.gif)
 
    | split | accuracy | loss |
    |---|---|---|
    | train | 0.9994 | 0.0014 |
-   | val | 0.8755 | 0.4693 |
-   | test | 0.8712 | 0.5217 |
+   | val | 0.8712 | 0.4766 |
+   | test | 0.8657 | 0.5163 |
+
+   Best val accuracy 0.8761 at epoch 24 (the run's last epoch is 40); total time 1062.0 s on an RTX 5070 Ti.
 
 # Setup
 
@@ -85,7 +95,7 @@
    ```
    name: ""
    seed: 0
-   n_gpus: 0
+   n_gpus: 1                           # 0 = cpu, 1 = cuda:0, >1 = multi-gpu
 
    run: 
      dataset: 
@@ -218,7 +228,7 @@
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
-   - `save_best` (optional): a list of flattened metrics, each `val.accuracy` (higher is better) or `{val.average_loss: min}`. Whenever one strictly improves, its epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) even if `checkpoint.every` skips it, and the symlink `saved/<run>/best_<metric>` is pointed at that epoch directory (e.g. `best_val.accuracy -> 0004`). A checkpoint written only for being best is deleted once no `best_*` link points at it, so each metric costs at most one extra checkpoint; periodic checkpoints are never deleted. `--resume` reads the current bests back from the links. `Logger._update_best`.
+   - `save_best` (optional): a list of flattened metrics, each with its direction stated, `{val.accuracy: max}` or `{val.average_loss: min}`; a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever one strictly improves, its epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) even if `checkpoint.every` skips it, and the symlink `saved/<run>/best_<metric>` is pointed at that epoch directory (e.g. `best_val.accuracy -> 0004`). A checkpoint written only for being best is deleted once no `best_*` link points at it, so each metric costs at most one extra checkpoint; periodic checkpoints are never deleted. `--resume` reads the current bests back from the links. `Logger._update_best`.
    - `diagnose.every`: how often the diagnostics below run. `Logger.save`.
    - `diagnose.save_local`: also write diagnostic figures into the epoch directory, not just to wandb. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
