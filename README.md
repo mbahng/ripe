@@ -55,18 +55,20 @@
 
 ### NICE on MNIST
 
+   8 additive coupling layers, each a ReLU MLP with 5 hidden layers of 1000 units (the NICE paper's size), trained with Adam for 60 epochs. The first version of this teaser (2 layers of 784 units, SGD, 10 epochs) produced noise-like blobs; going deeper and wider, and training with Adam, makes the samples recognisable digits, with speckle left over from the logistic prior's tails. The val loss bottoms out at epoch 52 and rises after it (the train loss keeps falling, to -17.1), so the gif stops there.
+
    ```
    python main.py --cfg setup/cfg/nice_mnist.yml
    ```
    ![image](saved/fig/nice_mnist.gif)
 
-   | split | loss |
-   |---|---|
-   | train | -44.6301 |
-   | val | -39.2063 |
-   | test | -39.4709 |
+   | split | loss | nats per image |
+   |---|---|---|
+   | train | -17.1388 | -2193.8 |
+   | val | -14.0977 | -1804.5 |
+   | test | -14.3033 | -1830.8 |
 
-   Lowest val loss -40.5077 at epoch 6 (the run's last epoch is 9); total time 25.3 s on an RTX 5070 Ti. The samples are noise-like blobs at this budget.
+   Lowest val loss -14.2890 (-1829.0 nats per image) at epoch 52 (the run's last epoch is 60); total time 3 min 25 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (128), which is why the second column is there: the old teaser's val loss of -40.5 at batch size 32 was -1296 nats per image, so this run is 533 nats better per image.
 
 ### RealNVP on MNIST
 
