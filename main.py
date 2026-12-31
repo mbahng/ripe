@@ -37,7 +37,6 @@ def main(cfg: Config, profile: bool = False):
   trainer.test()
   pprint(trainer.metrics)
   logger.save(trainer)
-  logger.save_gif()
 
   if profile:
     trainer.profiler.stop()

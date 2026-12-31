@@ -43,6 +43,9 @@ class Logger:
 
     self.checkpoint = cfg_log["checkpoint"] 
     self.diagnose = cfg_log["diagnose"]
+    # {trainer method name: every}. Each key is a figure the trainer draws, saved as
+    # <epoch>/<name>.png every `every` epochs, and again at any best epoch; see _visualize.
+    self.visualize = self._parse_visualize(cfg_log.get("visualize") or {})
     # Optional. {epoch, metric, below}: give up on a run that is still this bad at
     # a fixed epoch, so a sweep spends its budget elsewhere. Absent means never.
     self.abandon = cfg_log.get("abandon")
@@ -96,6 +99,34 @@ class Logger:
         raise ValueError(f"log.save_best entries are {{metric: max|min}}, got {entry!r}")
     return modes
 
+  @staticmethod
+  def _parse_visualize(entries) -> dict:
+    """{name: every} from log.visualize, whose keys are trainer methods that return a figure and whose values are {every: N}."""
+    visuals = {}
+    for name, spec in entries.items():
+      every = spec.get("every") if isinstance(spec, dict) else None
+      if not (isinstance(every, int) and not isinstance(every, bool) and every >= 1):
+        raise ValueError(f"log.visualize.{name} must be {{every: N}} with a positive integer N, got {spec!r}")
+      visuals[name] = every
+    return visuals
+
+  def _visualize(self, trainer: Trainer, names, epoch_save_dir: str):
+    """
+    Draw each named figure with the trainer method of that name, save it as <epoch>/<name>.png
+    and log it to wandb. The random state is restored afterwards, so drawing a figure (which
+    often samples) never changes what the training that follows would have done.
+    """
+    for name in names:
+      draw = getattr(trainer, name, None)
+      if draw is None:
+        raise AttributeError(f"log.visualize.{name}: {type(trainer).__name__} has no method {name!r} that returns a figure")
+      with torch.random.fork_rng():
+        fig = draw()
+      if self.wandb_logger:
+        self.wandb_logger.log({name: wandb.Image(fig)}, step=trainer.epoch)
+      fig.savefig(os.path.join(epoch_save_dir, f"{name}.png"))
+      plt.close(fig)
+
   def _best_link(self, metric: str) -> str:
     return os.path.join(self.savedir, f"best_{metric}")
 
@@ -129,9 +160,10 @@ class Logger:
     For each log.save_best metric that strictly improved this epoch: make sure the epoch has a
     checkpoint (writing one if the periodic schedule skipped it) and repoint best_<metric> at it.
 
-    A checkpoint written only because an epoch was best is deleted once no best_* link points at
-    it any more, so a run that improves every epoch keeps one extra checkpoint per metric rather
-    than one per epoch. Periodic checkpoints are never deleted, nor is the one a --resume
+    The epoch also gets every log.visualize figure its schedule skipped. A checkpoint or figure
+    written only because an epoch was best is deleted once no best_* link points at it any more,
+    so a run that improves every epoch keeps one extra epoch per metric rather than one per
+    epoch. Scheduled checkpoints and figures are never deleted, nor is the epoch a --resume
     started from, whose paths cfg.yml records.
     """
     epoch = trainer.epoch
@@ -151,6 +183,8 @@ class Logger:
     periodic = epoch % self.checkpoint["every"] == 0
     if not (periodic and self.checkpoint.get("model")):
       self._save_checkpoint(trainer, model, epoch_save_dir, save_model=True)
+    # the figures too: a best epoch that falls between two scheduled ones gets all of them
+    self._visualize(trainer, [n for n, every in self.visualize.items() if epoch % every != 0], epoch_save_dir)
 
     old_epochs = set()
     for metric in improved:
@@ -165,27 +199,16 @@ class Logger:
 
     still_best = {e for _, e in self.best.values()}
     for old in old_epochs - still_best - {epoch}:
-      if old % self.checkpoint["every"] == 0 or old == self.start_epoch:
+      if old == self.start_epoch:
         continue
-      for name in ("model.pt", "optimizer.pt"):
-        path = os.path.join(self.savedir, str(old).zfill(4), name)
-        if os.path.exists(path):
-          os.remove(path)
-
-  def save_gif(self):
-    """
-    Called by main.py once the run is over: animate the per-epoch batch_prediction.png from
-    epoch 0 up to the best epoch of the first log.save_best metric, into saved/<run>/progress.gif.
-    Needs log.save_best and log.diagnose.{sample, save_local}, since those write the frames.
-    """
-    if not self._is_main_process() or not self.save_best:
-      return
-    if not (self.diagnose.get("sample") and self.diagnose.get("save_local")):
-      return
-    from analysis.make_gif import make_gif   # imported here: only a finished run needs PIL
-    metric = next(iter(self.save_best))
-    best = make_gif(self.savedir, metric, "batch_prediction.png", os.path.join(self.savedir, "progress.gif"))
-    print(f"progress.gif: epochs 0-{best} ({metric}) -> {self.savedir}/progress.gif")
+      old_dir = os.path.join(self.savedir, str(old).zfill(4))
+      stale = []
+      if old % self.checkpoint["every"] != 0:
+        stale += ["model.pt", "optimizer.pt"]
+      stale += [f"{name}.png" for name, every in self.visualize.items() if old % every != 0]
+      for name in stale:
+        if os.path.exists(os.path.join(old_dir, name)):
+          os.remove(os.path.join(old_dir, name))
 
   def _save_cfg(self, cfg):
     cfg_path = os.path.join(self.savedir, "cfg.yml")
@@ -280,9 +303,11 @@ class Logger:
     if self.save_best:
       self._update_best(trainer, model, flat, epoch_save_dir)
 
-    # diagnosing (weights, gradients, visualizations), i.e. save on wandb 
+    # visualizing: each log.visualize figure on its own schedule
+    self._visualize(trainer, [n for n, every in self.visualize.items() if trainer.epoch % every == 0], epoch_save_dir)
+
+    # diagnosing (weight and gradient histograms), i.e. save on wandb 
     if trainer.epoch % self.diagnose["every"] == 0: 
-      save_local = self.diagnose.get("save_local", False) 
 
       if self.diagnose.get("weights") and self.wandb_logger:
         weights_log = {}
@@ -300,14 +325,3 @@ class Logger:
             if hist is not None:
               grads_log[f"gradients/{name}"] = hist
         self.wandb_logger.log(grads_log, step=trainer.epoch)
-
-      if self.diagnose.get("sample"): 
-        if hasattr(trainer, "predict_batch"):
-          fig = trainer.predict_batch() # type: ignore
-          if self.wandb_logger:
-            self.wandb_logger.log({f"Batch Prediction": wandb.Image(fig)}, step=trainer.epoch) 
-          
-          if save_local:
-            fig.savefig(os.path.join(epoch_save_dir, "batch_prediction.png"))
-          
-          plt.close(fig)
