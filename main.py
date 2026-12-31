@@ -21,8 +21,6 @@ def main(cfg: Config, profile: bool = False):
                     **run)
   if profile: trainer.profile()
 
-  print(f"Number of parameters: {sum(p.numel() for p in trainer.model.parameters() if p.requires_grad)}")
-
   # then run initial epoch to validate that everything runs.
   trainer.train(stage=trainer.Stage.EVAL) # type: ignore
   trainer.val() 
