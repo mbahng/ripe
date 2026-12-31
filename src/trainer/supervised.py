@@ -159,14 +159,15 @@ class SupervisedTrainer(Trainer):
     return test_metrics
 
   @torch.no_grad
-  def predict_batch(self, rows: int = 4, cols: int = 3):
+  def predict_batch(self, rows: int = 5, cols: int = 6):
     """
-    Plot rows * cols val images as a grid of (image, predicted label) pairs, so a
-    figure of rows x 2*cols panels, as a sanity check. The prediction is green when
-    correct and red when wrong, and printed by name when the dataset has a `classes`
-    list. The images are spread evenly over the val set rather than taken from its
-    first batch: val is never shuffled, and some datasets (CUB-200, Flowers102) store
-    it ordered by class, so the first batch would show a single class.
+    Plot rows * cols val images as a grid, each with its predicted label as a caption
+    underneath, as a sanity check. The caption is green when the prediction is correct and
+    red when wrong, and is the class name when the dataset has a `classes` list. The images
+    are spread evenly over the val set rather than taken from its first batch: val is never
+    shuffled, and some datasets (CUB-200, Flowers102) store it ordered by class, so the
+    first batch would show a single class. The same indices are drawn every epoch, so
+    successive figures are frames of one animation.
     """
     self.model.eval()
     ds = self.val_dl.dataset
@@ -177,11 +178,11 @@ class SupervisedTrainer(Trainer):
     pred_labels = self.model(x).argmax(dim=1)
     names = _class_names(ds)
 
-    fig, axes = plt.subplots(rows, 2 * cols, figsize=(5 * cols, 2.5 * rows))
-    axes = np.asarray(axes).reshape(rows, 2 * cols)
+    fig, axes = plt.subplots(rows, cols, figsize=(1.8 * cols, 2.3 * rows))
+    axes = np.asarray(axes).reshape(rows, cols)
 
     for k in range(n):
-      img_ax, label_ax = axes[k // cols, 2 * (k % cols)], axes[k // cols, 2 * (k % cols) + 1]
+      ax = axes[k // cols, k % cols]
       img = x[k].cpu().numpy()
       # Val images arrive standardized whenever dataset.normalize is on (ImageNet
       # stats put them in roughly [-2.1, 2.6]), and imshow clips float RGB to
@@ -196,13 +197,12 @@ class SupervisedTrainer(Trainer):
         img, cmap = np.transpose(img, (1, 2, 0)), None
       else:
         cmap = 'gray'
-      img_ax.imshow(img, cmap=cmap)
-      img_ax.axis('off')
+      ax.imshow(img, cmap=cmap)
+      ax.axis('off')
 
       pred, true = pred_labels[k].item(), y[k].item()
-      label_ax.text(0.5, 0.5, _label_text(pred, names), fontsize=12, ha='center', va='center',
-                    color='tab:green' if pred == true else 'tab:red', transform=label_ax.transAxes)
-      label_ax.axis('off')
+      ax.text(0.5, -0.04, _label_text(pred, names), fontsize=11, ha='center', va='top',
+              color='tab:green' if pred == true else 'tab:red', transform=ax.transAxes)
 
     plt.tight_layout()
     return fig
@@ -216,9 +216,9 @@ def _class_names(ds):
 
 def _label_text(label: int, names) -> str:
   """A class index as text: its name when known (ImageFolder's "001.Black_footed_Albatross"
-  becomes "Black footed Albatross"), wrapped to fit beside the image; the index otherwise."""
+  becomes "Black footed Albatross"), wrapped to fit under the image; the index otherwise."""
   if not names:
     return str(label)
   name = re.sub(r"^\d+\.", "", str(names[label])).replace("_", " ")
-  return textwrap.fill(name, width=22)
+  return textwrap.fill(name, width=14)
 
