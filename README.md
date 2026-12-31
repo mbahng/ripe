@@ -72,18 +72,20 @@
 
 ### RealNVP on MNIST
 
+   3 scales of affine coupling layers (the old teaser had 2), each coupling network a residual CNN with 64 channels and 4 blocks (it had 8 channels and 3 blocks), trained with Adam at 1e-3 and batch size 64 for 40 epochs. Two changes mattered most: a third scale (after one epoch it was already 670 nats per image better than two), and turning off the BatchNorm inside the residual blocks, which made the val loss climb after a few epochs while the train loss kept falling. The val loss still jumps by several hundred nats from one epoch to the next, because the coupling layers' remaining input BatchNorm uses running statistics in eval mode, so `log.save_best` matters: the gif ends at the best epoch, 32. The samples are clean, with black backgrounds and pen strokes that look like MNIST handwriting, but they are mostly not recognisable digits yet. Neither a lower learning rate (3e-4), a wider network (96 channels), nor 100 epochs at 5e-4 got a better val loss in the runs I made (the 100-epoch run had plateaued at -3597 train after 65 epochs and its best val loss was -3420), so the next step is probably a different training recipe or sampling at a lower temperature, not more of the same.
+
    ```
    python main.py --cfg setup/cfg/realnvp_mnist.yml
    ```
    ![image](saved/fig/realnvp_mnist.gif)
 
-   | split | loss |
-   |---|---|
-   | train | -74.0840 |
-   | val | -60.4609 |
-   | test | -60.5098 |
+   | split | loss | nats per image |
+   |---|---|---|
+   | train | -55.7575 | -3568.5 |
+   | val | -51.3106 | -3283.9 |
+   | test | -51.4473 | -3292.6 |
 
-   Lowest val loss -66.5222 at epoch 47 (the run's last epoch is 49); total time 35 min 15 s on an RTX 5070 Ti.
+   Lowest val loss -54.5636 (-3492.1 nats per image) at epoch 32 (the run's last epoch is 40); total time 38 min 37 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64), which is why the third column is there: the old teaser's val loss of -66.5 at batch size 32 was -2129 nats per image, so this run is 1363 nats better per image.
 
 ### Glow on MNIST
 
