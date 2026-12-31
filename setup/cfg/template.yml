@@ -68,13 +68,15 @@ log:
     every: 5
     model: True
     optimizer: True
+  save_best:                        # each entry states its direction: max or min
+    - val.accuracy: max             # links saved/<run>/best_val.accuracy to the best epoch, which also keeps its checkpoint and figures
+  visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+    predict_batch:                  # 30 val images with their predicted class, green if right and red if wrong
+      every: 1
   diagnose:
     every: 1
-    save_local: True
-
     weights: True
     gradients: True
-    sample: True
   wandb:
     enabled: False
     entity: ""
