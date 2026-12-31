@@ -54,14 +54,30 @@
    ```
    python main.py --cfg setup/cfg/ddpm_flowers.yml
    ```
-   ![image](saved/fig/flowers.png)
+   ![image](saved/fig/flowers.gif)
+
+   | split | loss |
+   |---|---|
+   | train | 2.33e-04 |
+   | val | 3.82e-04 |
+   | test | 3.48e-04 |
+
+   Lowest val loss 2.15e-04 at epoch 522 (the run's last epoch is 1000); total time 6 h 53 min on an RTX A5000 (Duke CS cluster). The gif runs to the final epoch, not to epoch 522: the val set is only 1,020 images, so from epoch 300 on the val loss just bounces between 2.15e-04 and 4.44e-04, and the lowest value is the luckiest draw, not the best model (`best_val.average_loss` still points at epoch 522). Batch 32 at 128 × 128 needs a 24 GB card (16.8 GB were in use on the A5000); on the 16 GB RTX 5070 Ti it runs out of memory.
 
 ### CelebA
 
    ```
    python main.py --cfg setup/cfg/ddpm_celeba.yml
    ```
-   ![image](saved/fig/celeba.png)
+   ![image](saved/fig/celeba.gif)
+
+   | split | loss |
+   |---|---|
+   | train | 2.17e-04 |
+   | val | 2.32e-04 |
+   | test | 2.14e-04 |
+
+   Lowest val loss 2.19e-04 at epoch 24 (the run's last epoch is 26); total time 20 h 27 min on an RTX A5000 (Duke CS cluster). An epoch is 162,770 training images, about 44 minutes. The gif runs to the final epoch, as for Flowers102; here the choice hardly matters, since the val set is 19,867 images and epoch 24's loss is only about 6% below epoch 26's. torchvision's Google Drive links for CelebA fail with a download-quota error, so the images and all five annotation files were fetched from the Hugging Face mirror `Yuehao/celeba` and checked against torchvision's MD5s.
 
 # Setup
 
