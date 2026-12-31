@@ -17,6 +17,8 @@
    | 1 | 1.374 | 12 min 51 s |
    | 2 (best) | 1.368 | 12 min 54 s |
 
+   Lowest val loss 1.368 per character at epoch 2 (the run's last epoch is 2); total time about 31 min on an RTX 5070 Ti, the run having been stopped by hand right after epoch 2 was saved. There are no train or test rows for the reason given below.
+
    Uniform guessing over the 91 characters would score ln 91 = 4.51, so the untrained model is slightly worse than that. Almost all of the learning is in epoch 1; epoch 2 improves the loss by 0.006. The logged `total_loss` is a sum over every character of the val set (69,860,864 of them); the table divides by that count.
 
    The run was stopped by hand right after epoch 2 was saved, 31 minutes in, to stay inside a 30-minute budget (a third training epoch would have taken it to about 44). The closing train, val and test evaluation pass therefore never ran, so there is no test number for that run. A fresh `python main.py --cfg setup/cfg/gpt2.yml` stops training at epoch 2 on its own (`total_epochs: 3`) and then runs that closing pass, about 4 more minutes. All of it on an RTX 5070 Ti.
