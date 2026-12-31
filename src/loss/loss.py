@@ -11,6 +11,8 @@ def init_loss(cfg_loss: dict):
       return CrossEntropy(label_smoothing=float(cfg_loss.get("label_smoothing", 0.0)))
     case 'protopnet':
       return ProtoPNetLoss()
+    case 'nll':
+      return NLL()
     case _:
       raise Exception("Loss not implemented.")
 
@@ -83,3 +85,15 @@ class ProtoPNetLoss(Loss):
     l1 = last_layer_weight.norm(p=1)
     return {"cross_entropy": ce, "cluster": cluster, "separation": separation, "l1": l1}
 
+
+class NLL(Loss):
+  """
+  Negative log likelihood of a class distribution (ProtoTree's output is already a
+  distribution, the arrival-weighted mixture of its leaves): -log(p_y + 1e-10), averaged
+  over the batch. Mean-reduced, like the reference.
+  """
+  def __init__(self):
+    super().__init__()
+
+  def forward(self, distribution, target):
+    return F.nll_loss(torch.log(distribution + 1e-10), target)

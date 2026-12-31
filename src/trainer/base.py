@@ -20,6 +20,7 @@ class Trainer:
     # Import inside method to avoid circular import
     from .supervised import SupervisedTrainer 
     from .protopnet import ProtoPNetTrainer 
+    from .prototree import ProtoTreeTrainer 
     
     model_name = kwargs["model_cfg"]["name"]
 
@@ -28,6 +29,8 @@ class Trainer:
       return super().__new__(SupervisedTrainer) # type: ignore
     elif model_name == "protopnet": 
       return super().__new__(ProtoPNetTrainer) # type: ignore
+    elif model_name == "prototree": 
+      return super().__new__(ProtoTreeTrainer) # type: ignore
     else: raise NotImplementedError
 
   def __init__(self, device, dataset_cfg, model_cfg, loss_cfg, optimizer_cfg, epoch, **kwargs):
