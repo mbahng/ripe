@@ -1,5 +1,5 @@
 name: ""                          # run name, empty = timestamp
-n_gpus: 0                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
 seed: 1
 
 run: 
@@ -26,29 +26,30 @@ run:
       pin_memory: True
 
   epoch: 0
-  total_epochs: 10
+  total_epochs: 301                # epoch 0 is the untrained baseline, so this trains 300 epochs
   n_critic: 2                     # discriminator steps per generator step
 
   model:                            # generator maps latent dimensions[0] to data space; discriminator maps data to a logit
     name: "gan"
     checkpoint: ""
     generator: 
-      dimensions: [64, 32, 16, 2]
+      dimensions: [64, 64, 64, 2]
       normalizations: [False, False, False] 
       activations: ["relu", "relu", ""]
     discriminator: 
-      dimensions: [2, 32, 16, 1]
+      dimensions: [2, 64, 64, 1]
       normalizations: [False, False, False] 
-      activations: ["relu", "relu", ""]     # last layer is linear: the discriminator outputs a logit, the trainer applies logsigmoid
+      activations: ["leaky_relu", "leaky_relu", ""]     # last layer is linear: the discriminator outputs a logit, the trainer applies logsigmoid
 
   loss: 
-    name: "adversarial"             # the trainer computes the minimax losses inline; this entry is not used by GANTrainer
+    name: "adversarial"             # GANLoss: the discriminator's cross entropy and the generator's non-saturating loss
+    label_smoothing: 0.0            # the discriminator's target for a real sample is 1 - this
 
   optimizer: 
-    all:                            # one Adam over both networks; toggle_grad picks which one a step updates
+    all:                            # one Adam over both networks; a step moves only the network whose loss it backpropagated
       name: "adam"                  # sgd, adam 
       checkpoint: ""                # checkpoint path to optimizer
-      lr: 2.0e-4                    # learning rate
+      lr: 1.0e-3                    # learning rate
       momentum: 0.0                 # momentum, only relevant for SGD
       betas: [0.5, 0.999]           # betas, relevant only for Adam
       weight_decay: 0.0
@@ -56,11 +57,9 @@ run:
 log:
   savedir: ""                       # dummy, will be overrided by saved/name 
   checkpoint: 
-    every: 1
+    every: 100
     model: True 
     optimizer: True
-  save_best:                        # each entry states its direction: max or min
-    - val.generator_loss: min    # links saved/<run>/best_val.generator_loss to the best epoch, which also keeps its checkpoint and figures
   visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
     distribution:
       every: 1
@@ -69,6 +68,6 @@ log:
     weights: True 
     gradients: True 
   wandb: 
-    enabled: True
+    enabled: False
     entity: "bahngmc-duke-university" 
     project: "689"
