@@ -96,3 +96,17 @@ def explanation_figure(rows):
     axes[0, 2 + 2 * p].annotate("looks like that", (0.5, 1.32), xycoords="axes fraction", ha="center", fontsize=11, weight="bold")
   plt.tight_layout()
   return fig
+
+
+def grid_figure(tiles, rows: int, cols: int):
+  """A rows x cols grid of tiles, each an image under a caption (green if right, red if wrong).
+
+  Each tile is a dict with "image" (uint8 (H, W, 3)), "caption" (text) and "correct" (bool).
+  """
+  fig, axes = plt.subplots(rows, cols, figsize=(3.0 * cols, 3.4 * rows))
+  for ax, tile in zip(np.asarray(axes).flat, tiles):
+    ax.imshow(tile["image"])
+    ax.set_title(tile["caption"], fontsize=9, color="tab:green" if tile["correct"] else "tab:red")
+    ax.axis("off")
+  plt.tight_layout()
+  return fig

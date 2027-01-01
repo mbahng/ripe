@@ -821,3 +821,53 @@ class ProtoPNetTrainer(Trainer):
       rows.append({"image": image, "prediction": label_text(pred[b].item(), names),
                    "correct": pred[b].item() == y[b].item(), "panels": panels})
     return explanation_figure(rows)
+
+  @torch.no_grad
+  def explain_grid(self, rows: int = 4, cols: int = 3):
+    """rows x cols val images, each explained by the one prototype that supports its prediction most.
+
+    A tile is the image under the heat map of that prototype's activation, with a yellow box
+    around where it fires ("this") and, inset in the corner, the training patch the prototype
+    was projected onto, boxed the same way ("looks like that"). The caption is the predicted
+    class, green when right and red when wrong (with the true class underneath). The images are
+    spread evenly over val and are the same at every epoch, so a run's frames form a gif.
+    """
+    import cv2
+    from ..explain import boxed, class_names, grid_figure, high_activation_box, label_text, overlay
+    self.model.eval()
+    device = self.model.prototype_vectors.device
+    n_images = rows * cols
+    ds = self.val_dl.dataset
+    idx = np.linspace(0, len(ds) - 1, n_images).round().astype(int)
+    batch = self.val_dl.collate_fn([ds[int(i)] for i in idx])
+    x = (batch["img"] if "img" in batch else batch["x"]).to(device)
+    y = (batch["label"] if "label" in batch else batch["y"]).to(device)
+
+    logits, _ = self.model(x)
+    pred = logits.argmax(dim=1)
+    _, dist = self.model.push_forward(x)                                   # (B, P, H, W)
+    sim_map = self.model.distance_2_similarity(dist)
+    sim = sim_map.flatten(2).max(dim=2).values                             # (B, P)
+    top = (sim * self.model.last_layer.weight[pred]).argmax(dim=1)         # (B,)
+    sources = self._prototype_sources(sorted(set(top.tolist())))
+
+    names = class_names(ds)
+    tiles = []
+    for b in range(n_images):
+      image = self._displayable(x[b])
+      j = top[b].item()
+      activation = sim_map[b, j].cpu().numpy()
+      tile = overlay(image, activation)
+      y0, y1, x0, x1 = high_activation_box(activation, image.shape[0])
+      cv2.rectangle(tile, (int(x0), int(y0)), (int(x1) - 1, int(y1) - 1), (255, 255, 0), 2)
+      source = sources[j]
+      inset = cv2.resize(boxed(source["image"], source["activation"]), (image.shape[0] // 3,) * 2)
+      inset = cv2.copyMakeBorder(inset, 2, 2, 2, 2, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+      h, w = inset.shape[:2]
+      tile[-h:, -w:] = inset
+      correct = pred[b].item() == y[b].item()
+      caption = label_text(pred[b].item(), names, width=26)
+      if not correct:
+        caption += "\n(true: " + label_text(y[b].item(), names, width=26).replace("\n", " ") + ")"
+      tiles.append({"image": tile, "caption": caption, "correct": correct})
+    return grid_figure(tiles, rows, cols)

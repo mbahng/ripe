@@ -4,6 +4,23 @@
 
    Each figure is `scripts/explain.py` run on the trained model: four val images spread evenly over the val set, each under its prediction (green when right, red when wrong), followed by the prototypes the prediction rests on. For each prototype, "this" is the image under that prototype's activation, and "looks like that" is the training image the prototype comes from, boxed at the region that defines it. ProtoPNet, TesNet and Deformable ProtoPNet show their three largest contributions to the predicted class (similarity x last-layer weight); ProtoTree shows the three nodes on the image's hard-routed path whose prototype it resembles most. The trunks (`saved/backbones/bioscan1m_resnet{34,50}`) are staged classifier checkpoints, not downloads; see `.claude/docs/cluster.md`, "Staging backbones".
 
+### ProtoPNet (ResNet-34) on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_resnet34_cub200.gif)
+
+   The gif is `explain_grid.png` over the epochs (every second one): twelve val images spread evenly over the val set, in a 4 x 3 grid, the same twelve every frame. Each tile is the image under the heat map of the prototype that supports its prediction most (similarity x last-layer weight to the predicted class), a yellow box around where that prototype fires, and, inset in the corner, the training patch the prototype was projected onto, boxed the same way. The caption is the predicted class, green when right and red when wrong, with the true class under it. Before the first push the inset is the nearest training image of the prototype's class rather than its projection. The config follows the ProtoPNet paper (Chen et al. 2019) on bounding-box-cropped CUB: batch 80, 2000 prototypes of width 128, warm 5 epochs, cluster 0.8, separation -0.08, l1 1e-4, Adam with the paper's rates, push every 10 epochs, 20 last-layer epochs, and the paper's rotation / shear / skew / flip augmentation drawn online instead of 40 offline copies. Val is a stratified 10% of the published train split and test is the published test split. The paper reports 79.2 +/- 0.1 test accuracy for ResNet-34.
+
+   | split | accuracy | loss |
+   |---|---|---|
+   | train | 1.0000 | -0.0238 |
+   | val | 0.7967 | 0.9779 |
+   | test | 0.7967 | 0.9772 |
+
+   Best val accuracy 0.8067 at epoch 74 (the run's last epoch is 125); total time 16 min 12 s on an RTX 5070 Ti.
+
 ### ProtoPNet (ResNet-50)
 
    ```
@@ -266,7 +283,7 @@
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` and, for the prototype models, `warm_optimizer.pt`, `joint_optimizer.pt` and `last_layer_optimizer.pt`, every N epochs. `--resume` only restarts from an epoch that has all four. `Logger.save`.
    - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
-   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`. The prototype models also have `explain_batch`: the "this looks like that" figure, saved as `explain_batch.png`.
+   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`. The prototype models also have `explain_batch`: the "this looks like that" figure, saved as `explain_batch.png`; and ProtoPNet (with TesNet and Deformable ProtoPNet) has `explain_grid`, a 4 x 3 grid of val images each under the heat map of its top prototype, boxed, with that prototype's source patch inset (`ProtoPNetTrainer.explain_grid`).
    - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
