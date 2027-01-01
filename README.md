@@ -96,18 +96,24 @@
 
 ### Glow on MNIST
 
+   2 scales (a 28 x 28 image allows two squeezes) of 10 steps each, a step being an ActNorm, an invertible 1 x 1 convolution and an affine coupling layer whose networks are residual CNNs with 64 channels and 4 blocks, Adam at 1e-3 with no weight decay, batch size 64, 60 epochs. The earlier version (3 steps per scale, 8 channels, 10 epochs) had the RealNVP code's defects (see RealNVP on MNIST above), which were fixed here in the same way: the logit transform, dequantization on every split, BatchNorm statistics recomputed before each evaluation, an unbounded translation, identity-initialised coupling layers and the discretization correction. Glow had two more:
+   - ActNorm's data-dependent initialisation ran once, at construction, on a single random tensor, so it never saw data; it now runs on the first real batch, as in the Glow paper;
+   - the config used Adam with `weight_decay: 1e-5` on weight-normalised convolutions, where the decay only shrinks the direction of channels that receive no gradient, down to norms near 1e-13, where weight norm's backward divides by zero and every gradient becomes NaN (it crashed the run after about 2,500 steps, found with autograd's anomaly detection); the weight decay is 0, as in RealNVP's config.
+
+   The loss is a valid negative log-likelihood (the old values, -44.9 and the like, were not, and cannot be compared). The samples are clean, recognisable digits. Train is 0.06 bits per dimension below val, so it has started to overfit; the gif stops at the best val epoch.
+
    ```
    python main.py --cfg setup/cfg/glow_mnist.yml
    ```
    ![image](saved/fig/glow_mnist.gif)
 
-   | split | loss |
-   |---|---|
-   | train | -39.0545 |
-   | val | -44.9474 |
-   | test | -45.0940 |
+   | split | loss | nats per image | bits per dimension |
+   |---|---|---|---|
+   | train | 10.4097 | 666.2 | 1.226 |
+   | val | 10.8948 | 697.3 | 1.283 |
+   | test | 10.9104 | 698.3 | 1.285 |
 
-   Lowest val loss -44.9474 at epoch 9 (the run's last epoch is 9); total time 5 min 12 s on an RTX 5070 Ti.
+   Lowest val loss 10.8575 (694.9 nats per image, 1.279 bits per dimension) at epoch 57 (the run's last epoch is 60); total time 1 h 3 min 30 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64); bits per dimension is nats per image over 784 ln 2.
 
 # Setup
 
