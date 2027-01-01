@@ -47,8 +47,6 @@ class GANTrainer(Trainer):
       "discriminator_loss" : 0.0,  
       "generator_loss" : 0.0, 
       "total_loss" : 0.0, 
-      "n_correct" : 0, 
-      "n_samples" : 0, 
       "time" : 0.0
     }
 
@@ -59,6 +57,11 @@ class GANTrainer(Trainer):
     }
 
     self.n_critic = kwargs.get("n_critic", 1)
+
+    # the latents every sample figure is drawn from, fixed once, so that successive epochs show the same 30 noise vectors
+    # through a generator that is improving: the figures are the frames of one animation
+    generator = torch.Generator(device=self.device).manual_seed(0)
+    self.fixed_z = torch.randn(30, self.model.generator.latent_dim, generator=generator, device=self.device)
 
   def run(self, logger):
     for epoch in range(self.epoch + 1, self.total_epochs):
@@ -76,156 +79,88 @@ class GANTrainer(Trainer):
       return self._train(stage)
 
   def _train(self, stage):
-    initial = stage == self.Stage.EVAL
+    update = stage != self.Stage.EVAL
     train_metrics = deepcopy(self._metrics)
+    counts = {"discriminator_loss": 0, "generator_loss": 0}
     start = time.time()
     self.model.train()
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for i, batch in enumerate(tqdm(self.train_dl, leave=False, file=tqdm_file)): 
-      x_true = batch["x"]
-      # Set up gradients based on the current step (Discriminator vs Generator)
+      x_true = batch["x"].to(self.device)
+      z_gen = self.model.generator.sample(x_true.size(0))
+
       if i % (self.n_critic + 1) != 0: 
-        # train discriminator
+        # discriminator step: n_critic of them per generator step
         self.model.discriminator.toggle_grad(True)
         self.model.generator.toggle_grad(False)
-        # sample minibatch from the true data generating distribution
-        x_true = x_true.to(self.device) 
-        # sample minibatch from the generator
-        minibatch_size = x_true.size(0)
-        z_gen = self.model.generator.sample(minibatch_size) 
-        x_gen = self.model.generator(z_gen).to(self.device) 
-
-        logit_true = self.model.discriminator(x_true) 
-        logit_false = self.model.discriminator(x_gen)
-
-        loss = - torch.mean(F.logsigmoid(logit_true) + F.logsigmoid(-logit_false))  # log D = logsigmoid(l), log(1 - D) = logsigmoid(-l)  
-        train_metrics["discriminator_loss"] += loss.item()
-
-        if not initial: 
-          self.model.discriminator.zero_grad()
-          loss.backward()
-          self.optimizer.step()
+        x_gen = self.model.generator(z_gen)
+        loss = self.loss.discriminator(self.model.discriminator(x_true), self.model.discriminator(x_gen))
+        name = "discriminator_loss"
       else: 
-        # train generator 
+        # generator step
         self.model.discriminator.toggle_grad(False)
         self.model.generator.toggle_grad(True)
-        # sample minibatch from the true data generating distribution
-        x_true = x_true.to(self.device) 
-        # sample minibatch from the generator
-        minibatch_size = x_true.size(0)
-        z_gen = self.model.generator.sample(minibatch_size) 
-        x_gen = self.model.generator(z_gen).to(self.device) 
+        loss = self.loss.generator(self.model.discriminator(self.model.generator(z_gen)))
+        name = "generator_loss"
 
-        logit_false = self.model.discriminator(x_gen)
-        loss = torch.mean(F.logsigmoid(-logit_false))
-        train_metrics["generator_loss"] += loss.item()
-        if not initial: 
-          self.model.generator.zero_grad()
-          loss.backward()
-          self.optimizer.step()
+      if update: 
+        # every gradient is cleared first, so the step below only moves the network whose loss this is; with one optimizer over both networks, clearing only this network's
+        # gradients left the other's from its last step in place, and Adam stepped it again with them
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+      train_metrics[name] += loss.item()
+      counts[name] += 1
 
+    for name, n in counts.items():
+      train_metrics[name] /= max(n, 1)
     train_metrics["time"] = time.time() - start
     train_metrics["total_loss"] = train_metrics["generator_loss"] + train_metrics["discriminator_loss"]
     self.metrics["train"] = train_metrics
-    if not initial: self.epoch += 1 
+    if update: self.epoch += 1 
     return train_metrics
 
   @torch.no_grad
-  def val(self): 
-    val_metrics = deepcopy(self._metrics)
-    # Get the original terminal stdout if logger has redirected it
+  def _evaluate(self, loader):
+    """Both losses on every batch of `loader`, each a mean over batches, so splits of different size can be compared."""
+    metrics = deepcopy(self._metrics)
     start = time.time()
     self.model.eval()
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
+    n = 0
+    for batch in tqdm(loader, leave=False, file=tqdm_file):
+      x_true = batch["x"].to(self.device)
+      x_gen = self.model.generator(self.model.generator.sample(x_true.size(0)))
+      logit_true, logit_false = self.model.discriminator(x_true), self.model.discriminator(x_gen)
+      metrics["discriminator_loss"] += self.loss.discriminator(logit_true, logit_false).item()
+      metrics["generator_loss"] += self.loss.generator(logit_false).item()
+      n += 1
+    metrics["discriminator_loss"] /= max(n, 1)
+    metrics["generator_loss"] /= max(n, 1)
+    metrics["total_loss"] = metrics["generator_loss"] + metrics["discriminator_loss"]
+    metrics["time"] = time.time() - start
+    return metrics
 
-    for i, batch in enumerate(tqdm(self.train_dl, leave=False, file=tqdm_file)): 
-      x_true = batch["x"]
-      # sample minibatch from the true data generating distribution
-      x_true = x_true.to(self.device) 
-      # sample minibatch from the generator
-      minibatch_size = x_true.size(0)
-      z_gen = self.model.generator.sample(minibatch_size) 
-      x_gen = self.model.generator(z_gen).to(self.device) 
+  def val(self): 
+    self.metrics["val"] = self._evaluate(self.val_dl)
+    return self.metrics["val"]
 
-      if i % 2 != 0: 
-        # train discriminator
-        self.model.discriminator.toggle_grad(False)
-        self.model.generator.toggle_grad(False)
-
-        logit_true = self.model.discriminator(x_true) 
-        logit_false = self.model.discriminator(x_gen)
-
-        loss = - torch.mean(F.logsigmoid(logit_true) + F.logsigmoid(-logit_false))  # log D = logsigmoid(l), log(1 - D) = logsigmoid(-l)  
-        val_metrics["discriminator_loss"] += loss.item()
-
-      else: 
-        # train generator 
-        self.model.discriminator.toggle_grad(False)
-        self.model.generator.toggle_grad(False)
-
-        logit_false = self.model.discriminator(x_gen)
-        loss = torch.mean(F.logsigmoid(-logit_false))
-        val_metrics["generator_loss"] += loss.item()
-    val_metrics["time"] = time.time() - start
-
-    val_metrics["total_loss"] = val_metrics["generator_loss"] + val_metrics["discriminator_loss"]
-    self.metrics["val"] = val_metrics
-    return val_metrics
+  def test(self): 
+    self.metrics["test"] = self._evaluate(self.test_dl)
+    return self.metrics["test"]
 
   @torch.no_grad
-  def test(self): 
-    test_metrics = deepcopy(self._metrics)
-    start = time.time()
-    self.model.eval()
-    # Get the original terminal stdout if logger has redirected it
-    tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
-
-    for i, batch in enumerate(tqdm(self.train_dl, leave=False, file=tqdm_file)): 
-      x_true = batch["x"]
-      # sample minibatch from the true data generating distribution
-      x_true = x_true.to(self.device) 
-      # sample minibatch from the generator
-      minibatch_size = x_true.size(0)
-      z_gen = self.model.generator.sample(minibatch_size) 
-      x_gen = self.model.generator(z_gen).to(self.device) 
-
-      if i % 2 != 0: 
-        # train discriminator
-        self.model.discriminator.toggle_grad(False)
-        self.model.generator.toggle_grad(False)
-
-        logit_true = self.model.discriminator(x_true) 
-        logit_false = self.model.discriminator(x_gen)
-
-        loss = - torch.mean(F.logsigmoid(logit_true) + F.logsigmoid(-logit_false))  # log D = logsigmoid(l), log(1 - D) = logsigmoid(-l)  
-        test_metrics["discriminator_loss"] += loss.item()
-
-      else: 
-        # train generator 
-        self.model.discriminator.toggle_grad(False)
-        self.model.generator.toggle_grad(False)
-
-        logit_false = self.model.discriminator(x_gen)
-        loss = torch.mean(F.logsigmoid(-logit_false))
-        test_metrics["generator_loss"] += loss.item()
-    test_metrics["time"] = time.time() - start
-
-    test_metrics["total_loss"] = test_metrics["generator_loss"] + test_metrics["discriminator_loss"]
-    self.metrics["test"] = test_metrics
-    return test_metrics
-
-  def sample(self): 
+  def sample(self, rows: int = 5, cols: int = 6):
+    """rows * cols generated images from the fixed latents (see __init__), as a grid."""
     shape = next(iter(self.train_dl))["x"][0].shape
-    z = self.model.generator.sample(12) 
-    x = self.model.generator.forward(z).reshape(-1, *shape) 
-    x = x.detach().cpu().numpy()
+    x = self.model.generator(self.fixed_z[:rows * cols]).reshape(-1, *shape).cpu().numpy()
 
-    fig, axes = plt.subplots(3, 4, figsize=(8, 6))
+    fig, axes = plt.subplots(rows, cols, figsize=(1.7 * cols, 1.7 * rows))
     for i, ax in enumerate(axes.flatten()):
-      ax.imshow(x[i, 0, :, :], cmap='gray')
+      ax.imshow(x[i, 0, :, :], cmap='gray', vmin=0, vmax=1)
       ax.axis('off')
-    plt.tight_layout()
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01, wspace=0.05, hspace=0.05)
     return fig
 
   def distribution(self):
