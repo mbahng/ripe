@@ -237,6 +237,21 @@
 
    Best val accuracy 0.3179 at epoch 23 (the run's last epoch is 26); total time 34 min 11 s on an RTX 5070 Ti.
 
+#### VGG19-BN on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg19_bn_caninv_gif.yml
+   ```
+   ![image](saved/fig/protopnet_vgg19_bn_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.3987 | 0.3988 | 2.5682 |
+   | val | 0.3150 | 0.3341 | 2.9744 |
+   | test | 0.3072 | 0.3262 | 2.9658 |
+
+   Best val accuracy 0.3150 at epoch 26 (the run's last epoch is 26); total time 39 min 43 s on an RTX 5070 Ti.
+
 ### ProtoPNet (ResNet-50)
 
    ```
