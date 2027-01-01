@@ -203,6 +203,40 @@
 
    Best val accuracy 0.5705 at epoch 20 (the run's last epoch is 26); total time 1 h 8 min on an RTX 5070 Ti.
 
+### ProtoPNet on Canadian invertebrates
+
+   The same six backbones on Canadian invertebrates (494 species, 5 prototypes each), on the same short ImageNet-initialised schedule as BIOSCAN-1M above.
+
+#### ResNet-34 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_caninv_gif.yml
+   ```
+   ![image](saved/fig/protopnet_resnet34_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.5019 | 0.5020 | 2.1149 |
+   | val | 0.3739 | 0.4002 | 2.6676 |
+   | test | 0.3746 | 0.4025 | 2.6470 |
+
+   Best val accuracy 0.3765 at epoch 25 (the run's last epoch is 26); total time 9 min 17 s on an RTX 5070 Ti.
+
+#### VGG16-BN on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_caninv_gif.yml
+   ```
+   ![image](saved/fig/protopnet_vgg16_bn_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.4267 | 0.4266 | 2.4626 |
+   | val | 0.3178 | 0.3453 | 2.9317 |
+   | test | 0.3248 | 0.3480 | 2.9126 |
+
+   Best val accuracy 0.3179 at epoch 23 (the run's last epoch is 26); total time 34 min 11 s on an RTX 5070 Ti.
+
 ### ProtoPNet (ResNet-50)
 
    ```
