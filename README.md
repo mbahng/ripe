@@ -72,20 +72,27 @@
 
 ### RealNVP on MNIST
 
-   3 scales of affine coupling layers (the old teaser had 2), each coupling network a residual CNN with 64 channels and 4 blocks (it had 8 channels and 3 blocks), trained with Adam at 1e-3 and batch size 64 for 40 epochs. Two changes mattered most: a third scale (after one epoch it was already 670 nats per image better than two), and turning off the BatchNorm inside the residual blocks, which made the val loss climb after a few epochs while the train loss kept falling. The val loss still jumps by several hundred nats from one epoch to the next, because the coupling layers' remaining input BatchNorm uses running statistics in eval mode, so `log.save_best` matters: the gif ends at the best epoch, 32. The samples are clean, with black backgrounds and pen strokes that look like MNIST handwriting, but they are mostly not recognisable digits yet. Neither a lower learning rate (3e-4), a wider network (96 channels), nor 100 epochs at 5e-4 got a better val loss in the runs I made (the 100-epoch run had plateaued at -3597 train after 65 epochs and its best val loss was -3420), so the next step is probably a different training recipe or sampling at a lower temperature, not more of the same.
+   3 scales of affine coupling layers, each coupling network a residual CNN with 64 channels and 4 blocks, Adam at 1e-3, batch size 64, 40 epochs. The earlier version of this teaser (2 scales of 8 channels, SGD) gave noise-like blobs, and a long series of larger and longer runs of the same code did not fix that, because the code was wrong, not the hyperparameters. Reading it against the RealNVP paper and its reference code found five defects, each checked numerically before it was changed:
+   - the logit transform applied the `alpha` rescaling twice, so its reported log-determinant was not the Jacobian (54.4 against 48.6 on a small batch) and its inverse did not invert it (pure black came back as 0.05, gray);
+   - dequantization was `x + u/256` clamped to `[0, 1]`, which left every white pixel at exactly 1.0, a point mass a flow can assign unbounded density to; it is now `(255 x + u) / 256`, as in the paper;
+   - val and test were not dequantized at all, so they were scored at the bin edges of a density trained on dequantized data, which is what made the val loss jump by hundreds of nats between epochs and sit above the train loss;
+   - BatchNorm's running statistics lag the weights, so the eval-mode network differed from the train-mode one; they are now recomputed from 100 train batches before each evaluation (`run.bn_recalibration_batches`);
+   - the translation of each coupling layer was bounded by `tanh` like the log-scale (the reference bounds only the log-scale), its output layers started random instead of at the identity, and the bits-per-dimension correction used the wrong dimension count.
+
+   The loss is now a valid negative log-likelihood (the old numbers, -66.5 and then -3492 nats per image, were not, and cannot be compared with these). The samples are clean strokes on a black background and several are recognisable digits, but many are still not, and the val loss was still falling at the last epoch, so a longer run would be cleaner.
 
    ```
    python main.py --cfg setup/cfg/realnvp_mnist.yml
    ```
    ![image](saved/fig/realnvp_mnist.gif)
 
-   | split | loss | nats per image |
-   |---|---|---|
-   | train | -55.7575 | -3568.5 |
-   | val | -51.3106 | -3283.9 |
-   | test | -51.4473 | -3292.6 |
+   | split | loss | nats per image | bits per dimension |
+   |---|---|---|---|
+   | train | 10.6551 | 681.9 | 1.255 |
+   | val | 10.7047 | 685.1 | 1.261 |
+   | test | 10.7087 | 685.4 | 1.261 |
 
-   Lowest val loss -54.5636 (-3492.1 nats per image) at epoch 32 (the run's last epoch is 40); total time 38 min 37 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64), which is why the third column is there: the old teaser's val loss of -66.5 at batch size 32 was -2129 nats per image, so this run is 1363 nats better per image.
+   Lowest val loss 10.7047 (685.1 nats per image, 1.261 bits per dimension) at epoch 40 (the run's last epoch is 40); total time 41 min 22 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64), which is why the other two columns are there; bits per dimension is nats per image over 784 ln 2.
 
 ### Glow on MNIST
 
