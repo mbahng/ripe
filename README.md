@@ -55,7 +55,7 @@
 
 ### NICE on MNIST
 
-   8 additive coupling layers, each a ReLU MLP with 5 hidden layers of 1000 units (the NICE paper's size), trained with Adam at 5e-4, batch size 128, 60 epochs. Going from the first teaser (2 layers of 784 units, SGD, 10 epochs; noise-like blobs) to this made the samples recognisable digits, with speckle left over from the logistic prior's tails. NICE's model was right (its log-determinant equals the Jacobian's and it inverts exactly, checked as for RealNVP), but its trainer had the dequantization defect described under RealNVP on MNIST: `x + u/256` clamped to `[0, 1]` left every white pixel at exactly 1 and val and test were not dequantized at all, so they were scored at the bin edges of a density trained on dequantized data. It now uses `(255 x + u) / 256` on every split with a fixed-seed generator for val and test, and the coupling MLPs' output layers start at zero, so every layer starts as the identity. The earlier numbers for this teaser (-1829 nats per image on val) were measured that way and cannot be compared with these. The train loss keeps falling after epoch 57 while the val loss does not, so the gif stops there.
+   8 additive coupling layers, each a ReLU MLP with 5 hidden layers of 1000 units (the NICE paper's size), trained with Adam at 5e-4, batch size 128, 60 epochs. Going from the first teaser (2 layers of 784 units, SGD, 10 epochs; noise-like blobs) to this made the samples recognisable digits, with speckle left over from the logistic prior's tails. NICE's model was right (its log-determinant equals the Jacobian's and it inverts exactly, checked as for RealNVP), but its trainer had the dequantization defect described under RealNVP on MNIST: `x + u/256` clamped to `[0, 1]` left every white pixel at exactly 1 and val and test were not dequantized at all, so they were scored at the bin edges of a density trained on dequantized data. It now uses `(255 x + u) / 256` on every split with a fixed-seed generator for val and test. (Starting the coupling MLPs' output layers at zero, so every layer begins as the identity, changed nothing here, -1961 against -1955 nats per image, and made the four-Gaussians teaser worse, 0.170 against 0.103, so it is not kept.) The earlier numbers for this teaser (-1829 nats per image on val) were measured that way and cannot be compared with these. The train loss keeps falling after epoch 57 while the val loss does not, so the gif stops there.
 
    ```
    python main.py --cfg setup/cfg/nice_mnist.yml
@@ -64,11 +64,11 @@
 
    | split | loss | nats per image | bits per dimension |
    |---|---|---|---|
-   | train | -17.1812 | -2199.2 | 3.953 |
-   | val | -15.2618 | -1953.5 | 4.405 |
-   | test | -15.4456 | -1977.0 | 4.362 |
+   | train | -17.2028 | -2202.0 | 3.948 |
+   | val | -15.2456 | -1951.4 | 4.409 |
+   | test | -15.4316 | -1975.2 | 4.365 |
 
-   Lowest val loss -15.3208 (-1961.1 nats per image, 4.391 bits per dimension) at epoch 57 (the run's last epoch is 60); total time 3 min 41 s on an RTX 5070 Ti. The loss is the negative log-likelihood of the dequantized image in pixel space per image, divided by the batch size (128); the nats per image column undoes that, and bits per dimension is (nats per image + 784 ln 256) / (784 ln 2), so it is comparable with RealNVP's and Glow's (1.2 to 1.3), which model a logit transform of the pixels rather than the pixels themselves.
+   Lowest val loss -15.2767 (-1955.4 nats per image, 4.402 bits per dimension) at epoch 57 (the run's last epoch is 60); total time 3 min 41 s on an RTX 5070 Ti. The loss is the negative log-likelihood of the dequantized image in pixel space per image, divided by the batch size (128); the nats per image column undoes that, and bits per dimension is (nats per image + 784 ln 256) / (784 ln 2), so it is comparable with RealNVP's and Glow's (1.2 to 1.3), which model a logit transform of the pixels rather than the pixels themselves.
 
 ### RealNVP on MNIST
 
