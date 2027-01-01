@@ -33,7 +33,7 @@ run:
       pin_memory: True
 
   epoch: 0
-  total_epochs: 41                # epoch 0 is the untrained baseline, so this trains 40 epochs
+  total_epochs: 81                # epoch 0 is the untrained baseline, so this trains 80 epochs
   dequantize: True
   bn_recalibration_batches: 100   # before each evaluation, recompute the BatchNorm running statistics from this many train batches (0 = off); the running averages lag the weights and made the val loss jump by hundreds of nats between epochs
 

@@ -72,14 +72,14 @@
 
 ### RealNVP on MNIST
 
-   3 scales of affine coupling layers, each coupling network a residual CNN with 64 channels and 4 blocks, Adam at 1e-3, batch size 64, 40 epochs. The earlier version of this teaser (2 scales of 8 channels, SGD) gave noise-like blobs, and a long series of larger and longer runs of the same code did not fix that, because the code was wrong, not the hyperparameters. Reading it against the RealNVP paper and its reference code found five defects, each checked numerically before it was changed:
+   3 scales of affine coupling layers, each coupling network a residual CNN with 64 channels and 4 blocks, Adam at 1e-3, batch size 64, 80 epochs. The earlier version of this teaser (2 scales of 8 channels, SGD) gave noise-like blobs, and a long series of larger and longer runs of the same code did not fix that, because the code was wrong, not the hyperparameters. Reading it against the RealNVP paper and its reference code found five defects, each checked numerically before it was changed:
    - the logit transform applied the `alpha` rescaling twice, so its reported log-determinant was not the Jacobian (54.4 against 48.6 on a small batch) and its inverse did not invert it (pure black came back as 0.05, gray);
    - dequantization was `x + u/256` clamped to `[0, 1]`, which left every white pixel at exactly 1.0, a point mass a flow can assign unbounded density to; it is now `(255 x + u) / 256`, as in the paper;
    - val and test were not dequantized at all, so they were scored at the bin edges of a density trained on dequantized data, which is what made the val loss jump by hundreds of nats between epochs and sit above the train loss;
    - BatchNorm's running statistics lag the weights, so the eval-mode network differed from the train-mode one; they are now recomputed from 100 train batches before each evaluation (`run.bn_recalibration_batches`);
    - the translation of each coupling layer was bounded by `tanh` like the log-scale (the reference bounds only the log-scale), its output layers started random instead of at the identity, and the bits-per-dimension correction used the wrong dimension count.
 
-   The loss is now a valid negative log-likelihood (the old numbers, -66.5 and then -3492 nats per image, were not, and cannot be compared with these). The samples are clean strokes on a black background and several are recognisable digits, but many are still not, and the val loss was still falling at the last epoch, so a longer run would be cleaner.
+   The loss is now a valid negative log-likelihood (the old numbers, -66.5 and then -3492 nats per image, were not, and cannot be compared with these). The samples are clean strokes on a black background and most are recognisable digits (0, 2, 3, 4, 5, 7, 8, 9 among the 25 in the last frame); they are not all clean, and the val loss was still falling slowly at the last epoch (1.261 bits per dimension after 40 epochs, 1.201 after 80).
 
    ```
    python main.py --cfg setup/cfg/realnvp_mnist.yml
@@ -88,11 +88,11 @@
 
    | split | loss | nats per image | bits per dimension |
    |---|---|---|---|
-   | train | 10.6551 | 681.9 | 1.255 |
-   | val | 10.7047 | 685.1 | 1.261 |
-   | test | 10.7087 | 685.4 | 1.261 |
+   | train | 10.1161 | 647.4 | 1.191 |
+   | val | 10.2002 | 652.8 | 1.201 |
+   | test | 10.1956 | 652.5 | 1.201 |
 
-   Lowest val loss 10.7047 (685.1 nats per image, 1.261 bits per dimension) at epoch 40 (the run's last epoch is 40); total time 41 min 22 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64), which is why the other two columns are there; bits per dimension is nats per image over 784 ln 2.
+   Lowest val loss 10.2002 (652.8 nats per image, 1.201 bits per dimension) at epoch 80 (the run's last epoch is 80); total time 1 h 24 min 47 s on an RTX 5070 Ti. The logged loss is the negative log-likelihood per image divided by the batch size (64), which is why the other two columns are there; bits per dimension is nats per image over 784 ln 2.
 
 ### Glow on MNIST
 
