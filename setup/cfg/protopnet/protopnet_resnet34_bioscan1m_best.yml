@@ -1,0 +1,139 @@
+log:
+  checkpoint:
+    every: 1000
+    model: false
+    optimizer: false
+  diagnose:
+    every: 1000
+    weights: false
+    gradients: false
+  savedir: ''
+  track:
+    every: 1
+  wandb:
+    enabled: false
+    entity: bahngmc-duke-university
+    project: multimodal_protopnets
+  visualize:
+    explain_grid:
+      every: 1
+n_gpus: 1
+name: pp_best_resnet34_bioscan1m
+run:
+  convergence:
+    patience: 25
+  dataset:
+    augmentation:
+      color_jitter: 0.0
+      crop: 0.6
+      hflip: 0.5
+      rotation: 180
+      vflip: 0.5
+    balance: true
+    is_distributed: false
+    min_samples: 27
+    name: bioscan1m
+    normalize:
+      mean:
+      - 0.485
+      - 0.456
+      - 0.406
+      std:
+      - 0.229
+      - 0.224
+      - 0.225
+    push:
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+      shuffle: false
+      subsample: 1.0
+    rank: species
+    seed: 0
+    shape:
+    - 224
+    - 224
+    split:
+    - 0.6
+    - 0.2
+    - 0.2
+    test:
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+      subsample: 1.0
+    train:
+      batch_size: 32
+      num_workers: 12
+      persistent_workers: true
+      pin_memory: true
+      shuffle: true
+      subsample: 1.0
+    val:
+      batch_size: 32
+      num_workers: 8
+      persistent_workers: true
+      pin_memory: true
+      subsample: 1.0
+  epoch: 0
+  is_distributed: false
+  joint_epochs: 100
+  last_only_epochs: 10
+  loss:
+    ce: 1.0
+    cluster: 0.8391436215704492
+    l1: 0.01
+    label_smoothing: 0.1
+    name: ce
+    separation: -0.4592149352927056
+  model:
+    backbone: resnet34
+    backbone_checkpoint: saved/backbones/bioscan1m_resnet34/model.pt
+    checkpoint: ''
+    img_size: 224
+    name: protopnet
+    num_classes: 506
+    prototype_shape:
+    - 2530
+    - 128
+    - 1
+    - 1
+  optimizer:
+    joint:
+      addon:
+        lr: 0.0018103687826111544
+        weight_decay: 0.001
+      backbone:
+        lr: 1.147791728339513e-05
+        weight_decay: 0.01
+      checkpoint: ''
+      name: adam
+      prototype:
+        lr: 0.0003678502033018992
+      scheduler:
+        cooldown: 10
+        factor: 0.5
+        metric: val.balanced_accuracy
+        min_lr: 1.0e-08
+        name: plateau
+        patience: 10
+        threshold: 0.01
+        threshold_mode: abs
+    last_layer:
+      checkpoint: ''
+      lr: 0.0001
+      name: adam
+    warm:
+      addon:
+        lr: 0.003
+        weight_decay: 0.001
+      checkpoint: ''
+      name: adam
+      prototype:
+        lr: 0.003
+  push_every: 11
+  push_visualize_every: 0
+  warm_epochs: 3
+seed: 0
