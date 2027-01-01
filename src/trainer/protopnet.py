@@ -25,6 +25,9 @@ from ..model import init_model
 # UI. A fixed random subset is visualised instead, one side-by-side pair each.
 MAX_PROTOTYPE_PAIRS = 64
 
+# Images searched for a prototype's stand-in source before the first push; see _prototype_sources.
+SOURCE_SUBSET = 4000
+
 class ProtoPNetTrainer(Trainer):
 
   model: ProtoPNet
@@ -593,6 +596,8 @@ class ProtoPNetTrainer(Trainer):
     global_min_proto_dist = torch.full((n_prototypes,), float("inf"), device=device)
     # the patch (feature vector) that achieved it
     global_min_fmap_patches = torch.zeros(n_prototypes, patch_dim, device=device)
+    # the push_dl position of the image that patch came from, so a figure can fetch it later
+    global_src_index = torch.full((n_prototypes,), -1, dtype=torch.long, device=device)
 
     target_classes = self.model.prototype_class_identity.argmax(dim=1).to(device)  # (n_prototypes,)
     prototype_ids = torch.arange(n_prototypes, device=device)
@@ -632,6 +637,7 @@ class ProtoPNetTrainer(Trainer):
       patches = features.flatten(2)[batch_img, :, patch_index]             # (P, D)
       global_min_fmap_patches = torch.where(improved[:, None], patches, global_min_fmap_patches)
       global_min_proto_dist = torch.where(improved, batch_min, global_min_proto_dist)
+      global_src_index = torch.where(improved, start_index_of_search_batch + batch_img, global_src_index)
 
       if visualize:
         # One sync per batch rather than one per prototype: pull the whole hit list at once.
@@ -648,6 +654,8 @@ class ProtoPNetTrainer(Trainer):
     updated = torch.isfinite(global_min_proto_dist).view(-1, 1, 1, 1)
     new_vectors = self.model.unflatten_push_patch(global_min_fmap_patches)
     self.model.prototype_vectors.data.copy_(torch.where(updated, new_vectors, self.model.prototype_vectors.data))
+
+    self.push_source_index = global_src_index.cpu()
 
     # Only meaningful against the pushed vectors, so this has to follow the copy above.
     if visualize and sources:
@@ -746,26 +754,52 @@ class ProtoPNetTrainer(Trainer):
       wandb.log(pairs, step=self.epoch)
 
   @torch.no_grad
-  def _prototype_sources(self, prototype_ids):
+  def _prototype_sources(self, prototype_ids, full=False):
     """For each given prototype, the push image it is projected onto.
 
-    The search push() runs, restricted to the given prototypes and without moving them:
-    the image of the prototype's own class whose closest patch is nearest to it. After a
-    push that patch *is* the prototype (distance ~0), so this recovers its source.
+    After a push that image is looked up by the index push recorded, so a figure costs one
+    forward pass over the handful of images it shows, however large the push set is. Before
+    the first push a prototype has no source yet, so the nearest image in a fixed random subset
+    of the push set stands in, of any class (a full pass over a million images at every warm-up
+    epoch would dominate the run, and a rare class may have no image in the subset). full=True
+    is the exhaustive search instead, restricted to the prototype's own class, for a model
+    loaded without the record of its push (scripts/explain.py).
     """
     device = self.model.prototype_vectors.device
     ids = torch.tensor(prototype_ids, device=device)
-    target = self.model.prototype_class_identity.argmax(dim=1).to(device)[ids]   # (K,)
-    best = torch.full((len(prototype_ids),), float("inf"), device=device)
     sources = {}
-    tqdm_file = getattr(sys.stdout, "terminal", sys.stdout)
-    for batch in tqdm(self.push_dl, desc="prototype sources", leave=False, file=tqdm_file):
+    index = getattr(self, "push_source_index", None)
+    if index is not None and not full:
+      ds = self.push_dl.dataset
+      wanted = index[ids.cpu()]
+      if (wanted < 0).any():
+        raise ValueError("prototypes without a push source: " + str(ids[(wanted < 0).to(device)].tolist()))
+      batch = self.push_dl.collate_fn([ds[int(i)] for i in wanted])
+      x = (batch["img"] if "img" in batch else batch["x"]).to(device)
+      _, dist = self.model.push_forward(x)
+      for k, j in enumerate(prototype_ids):
+        sources[j] = {"image": self._displayable(x[k]),
+                      "activation": self.model.distance_2_similarity(dist[k, j]).cpu().numpy()}
+      return sources
+
+    best = torch.full((len(prototype_ids),), float("inf"), device=device)
+    target = self.model.prototype_class_identity.argmax(dim=1).to(device)[ids]   # (K,)
+    ds = self.push_dl.dataset
+    if not hasattr(self, "_source_subset"):
+      generator = torch.Generator().manual_seed(0)
+      keep = torch.randperm(len(ds), generator=generator)[:SOURCE_SUBSET].sort().values.tolist()
+      self._source_subset = torch.utils.data.DataLoader(
+          torch.utils.data.Subset(ds, keep), batch_size=self.push_dl.batch_size, shuffle=False,
+          num_workers=self.push_dl.num_workers, persistent_workers=self.push_dl.num_workers > 0,
+          collate_fn=self.push_dl.collate_fn)
+    for batch in (self.push_dl if full else self._source_subset):
       x = (batch["img"] if "img" in batch else batch["x"]).to(device)
       y = (batch["label"] if "label" in batch else batch["y"]).to(device)
       _, dist = self.model.push_forward(x)
       dist = dist[:, ids]                                                  # (B, K, H, W)
       per_image = dist.flatten(2).min(dim=2).values                        # (B, K)
-      per_image = per_image.masked_fill(y[:, None] != target[None, :], float("inf"))
+      if full:
+        per_image = per_image.masked_fill(y[:, None] != target[None, :], float("inf"))
       batch_min, batch_img = per_image.min(dim=0)                          # (K,), (K,)
       better = batch_min < best
       for k in better.nonzero().flatten().tolist():
@@ -804,7 +838,7 @@ class ProtoPNetTrainer(Trainer):
     sim = sim_map.flatten(2).max(dim=2).values                             # (B, P)
     weight = self.model.last_layer.weight[pred]                            # (B, P)
     top = (sim * weight).topk(top_k, dim=1).indices                        # (B, top_k)
-    sources = self._prototype_sources(sorted(set(top.flatten().tolist())))
+    sources = self._prototype_sources(sorted(set(top.flatten().tolist())), full=True)
 
     names = class_names(ds)
     prototype_class = self.model.prototype_class_identity.argmax(dim=1)

@@ -102,18 +102,33 @@ def grid_figure(groups, rows: int, cols: int):
   """rows x cols samples, each three panels wide: the image, "this", "looks like that".
 
   The panels are those of explanation_figure with one prototype per sample, so a grid frame
-  reads like its rows. Each group is a dict with "image", "prediction", "correct", and
-  "this" / "that" as (panel, title) pairs.
+  reads like its rows. Each sample sits on a tile like SupervisedTrainer.predict_batch's: a
+  thick border and a translucent fill, green when the prediction is right and red when wrong,
+  drawn behind the panels so no tint covers an image. Each group is a dict with "image",
+  "prediction", "correct", and "this" / "that" as (panel, title) pairs.
   """
-  fig, axes = plt.subplots(rows, 3 * cols, figsize=(2.6 * 3 * cols, 2.9 * rows))
-  axes = np.asarray(axes).reshape(rows, 3 * cols)
-  for group, axs in zip(groups, axes.reshape(-1, 3)):
+  from matplotlib.patches import Rectangle
+  width_ratios = ([1, 1, 1, 0.22] * cols)[:-1]
+  fig = plt.figure(figsize=(2.6 * 3 * cols + 0.6 * (cols - 1), 3.3 * rows))
+  grid = fig.add_gridspec(rows, 4 * cols - 1, width_ratios=width_ratios, hspace=0.42, wspace=0.04,
+                          left=0.012, right=0.988, top=0.945, bottom=0.012)
+  fig_w, fig_h = fig.get_size_inches()
+  for k, group in enumerate(groups):
+    r, c = divmod(k, cols)
+    axs = [fig.add_subplot(grid[r, 4 * c + j]) for j in range(3)]
     axs[0].imshow(group["image"])
-    axs[0].set_title(group["prediction"], fontsize=10, color="tab:green" if group["correct"] else "tab:red")
+    axs[0].set_title(group["prediction"], fontsize=10)
     for ax, (panel, title) in zip(axs[1:], (group["this"], group["that"])):
       ax.imshow(panel)
       ax.set_title(title, fontsize=8)
-  for ax in axes.flat:
-    ax.axis("off")
-  plt.tight_layout()
+    for ax in axs:
+      ax.axis("off")
+    color = "tab:green" if group["correct"] else "tab:red"
+    x0, y0 = axs[0].get_position().x0, axs[0].get_position().y0
+    x1, y1 = axs[2].get_position().x1, axs[0].get_position().y1
+    px, py = 0.06 / fig_w, 0.06 / fig_h
+    top = 0.52 / fig_h                      # room for the two-line titles
+    box = dict(xy=(x0 - px, y0 - py), width=x1 - x0 + 2 * px, height=y1 - y0 + py + top + py, transform=fig.transFigure)
+    fig.add_artist(Rectangle(**box, facecolor=color, alpha=0.18, edgecolor="none", zorder=-2))
+    fig.add_artist(Rectangle(**box, fill=False, edgecolor=color, linewidth=3, zorder=-1))
   return fig

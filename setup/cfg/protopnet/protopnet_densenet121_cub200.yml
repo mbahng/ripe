@@ -1,0 +1,70 @@
+name: pp_densenet121_cub
+seed: 0
+n_gpus: 1
+run:
+  dataset:
+    name: cub200
+    shape: [224, 224]
+    normalize:
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+    augmentation:               # the reference's offline 40x: rotation 15, skew, shear 10, flip, redrawn online
+      crop: 0
+      hflip: 0.5
+      rotation: 15
+      shear: 10
+      perspective: 0.2
+      color_jitter: 0
+    split: [0.9, 0.1, 0.0]      # val is carved out of the published train split; test is the published test split
+    seed: 0
+    train: {subsample: 1.0, batch_size: 80, num_workers: 8, pin_memory: true, persistent_workers: true, shuffle: true}
+    push:  {subsample: 1.0, batch_size: 75, num_workers: 8, pin_memory: true, persistent_workers: true, shuffle: false}
+    val:   {subsample: 1.0, batch_size: 100, num_workers: 8, pin_memory: true, persistent_workers: true}
+    test:  {subsample: 1.0, batch_size: 100, num_workers: 8, pin_memory: true, persistent_workers: true}
+  epoch: 0
+  warm_epochs: 5
+  joint_epochs: 100
+  push_every: 10
+  last_only_epochs: 20
+  model:
+    name: protopnet
+    checkpoint: ''
+    backbone_checkpoint: ''
+    backbone: densenet121
+    img_size: 224
+    prototype_shape: [2000, 128, 1, 1]
+    num_classes: 200
+  loss:
+    name: ce
+    ce: 1.0
+    cluster: 0.8
+    separation: -0.08
+    l1: 1.0e-4
+    label_smoothing: 0.0
+  optimizer:
+    warm:
+      name: adam
+      checkpoint: ''
+      addon: {lr: 3.0e-3, weight_decay: 1.0e-3}
+      prototype: {lr: 3.0e-3}
+    joint:
+      name: adam
+      checkpoint: ''
+      backbone: {lr: 1.0e-4, weight_decay: 1.0e-3}
+      addon: {lr: 3.0e-3, weight_decay: 1.0e-3}
+      prototype: {lr: 3.0e-3}
+      scheduler: {name: step, step_size: 20, gamma: 0.3}
+    last_layer:
+      name: adam
+      checkpoint: ''
+      lr: 1.0e-4
+log:
+  savedir: ''
+  checkpoint: {every: 50, model: true, optimizer: false}
+  save_best:
+    - val.accuracy: max
+  visualize:
+    explain_grid:               # 12 val images: heat map of the supporting prototype, boxed, with its source patch inset
+      every: 1
+  diagnose: {every: 50, weights: false, gradients: false}
+  wandb: {enabled: false, entity: bahngmc-duke-university, project: ripe}
