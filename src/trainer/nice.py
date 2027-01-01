@@ -51,6 +51,23 @@ class NICETrainer(Trainer):
     }
     self.dequantize = kwargs["dequantize"]
 
+  def _eval_generator(self):
+    """A fixed-seed generator, so val and test see the same dequantization noise every epoch and a change in their loss is the model's."""
+    return torch.Generator(device=self.device).manual_seed(0)
+
+  def _dequantize(self, x, generator=None):
+    """
+    Map the 256 pixel levels k / 255 to a continuous density, x' = (255 x + u) / 256 with u ~ U[0, 1), which
+    lies in [0, 1) and gives every level its own bin of width 1 / 256 (Dinh et al. 2017, Section 4.1).
+    Adding u / 256 and clamping left every white pixel at exactly 1 with no noise, a point mass a flow can assign
+    unbounded density to, and val and test were not dequantized at all, so they were scored at the bin edges of
+    a density trained on dequantized data. Applied to train, val and test alike.
+    """
+    if not self.dequantize:
+      return x
+    u = torch.rand(x.shape, generator=generator, device=x.device, dtype=x.dtype)
+    return (x * 255. + u) / 256.
+
   def run(self, logger):
     for epoch in range(self.epoch + 1, self.total_epochs):
       print(f"Epoch: {epoch}")
@@ -76,10 +93,7 @@ class NICETrainer(Trainer):
     for batch in tqdm(self.train_dl, leave=False, file=tqdm_file):
       x = batch["x"].to(self.device)
 
-      # dequantize data
-      if self.dequantize: 
-        x += torch.rand_like(x) / 256
-        x = torch.clamp(x, 0, 1)
+      x = self._dequantize(x)
 
       _, log_likelihood = self.model(x)
       loss = -torch.mean(log_likelihood)
@@ -102,10 +116,11 @@ class NICETrainer(Trainer):
     val_metrics = deepcopy(self._metrics)
     start = time.time()
     self.model.eval()
+    generator = self._eval_generator()
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for batch in tqdm(self.val_dl, leave=False, file=tqdm_file):
-      x = batch["x"].to(self.device)
+      x = self._dequantize(batch["x"].to(self.device), generator)
 
       _, log_likelihood = self.model(x)
       loss = -torch.mean(log_likelihood)
@@ -122,10 +137,11 @@ class NICETrainer(Trainer):
     test_metrics = deepcopy(self._metrics)
     start = time.time()
     self.model.eval()
+    generator = self._eval_generator()
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for batch in tqdm(self.test_dl, leave=False, file=tqdm_file):
-      x = batch["x"].to(self.device)
+      x = self._dequantize(batch["x"].to(self.device), generator)
 
       _, log_likelihood = self.model(x)
       loss = -torch.mean(log_likelihood)
