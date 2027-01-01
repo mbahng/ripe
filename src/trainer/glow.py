@@ -49,6 +49,44 @@ class GlowTrainer(Trainer):
       "val" : deepcopy(self._metrics),
       "test" : deepcopy(self._metrics)
     }
+    # 0 = evaluate with BatchNorm's running averages as they are, see _recalibrate_batchnorm
+    self.bn_recalibration_batches = kwargs.get("bn_recalibration_batches", 0)
+
+  def _eval_generator(self):
+    """A fixed-seed generator, so val and test see the same dequantization noise every epoch and a change in their loss is the model's."""
+    return torch.Generator(device=self.device).manual_seed(0)
+
+  def _dequantize(self, x, generator=None):
+    """
+    Map the 256 pixel levels k / 255 to a continuous density, x' = (255 x + u) / 256 with u ~ U[0, 1), which
+    lies in [0, 1) and gives every level its own bin of width 1 / 256 (Dinh et al. 2017, Section 4.1).
+    Adding u / 256 and clamping left every white pixel at exactly 1 with no noise, a point mass, and val and
+    test were not dequantized at all. Applied to train, val and test alike.
+    """
+    u = torch.rand(x.shape, generator=generator, device=x.device, dtype=x.dtype)
+    return (x * 255. + u) / 256.
+
+  @torch.no_grad
+  def _recalibrate_batchnorm(self):
+    """
+    Recompute every BatchNorm layer's running statistics from the first `bn_recalibration_batches` train
+    batches, as a plain average, before evaluating: the default running average lags the weights, which
+    made the RealNVP val loss jump by hundreds of nats between epochs while the train loss fell steadily.
+    """
+    if not self.bn_recalibration_batches:
+      return
+    norms = [m for m in self.model.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
+    momenta = [m.momentum for m in norms]
+    for m in norms:
+      m.reset_running_stats()
+      m.momentum = None  # cumulative average over the batches seen
+    self.model.train()
+    for i, batch in enumerate(self.train_dl):
+      if i >= self.bn_recalibration_batches:
+        break
+      self.model(self._dequantize(batch["x"].to(self.device)))
+    for m, momentum in zip(norms, momenta):
+      m.momentum = momentum
 
   def run(self, logger):
     for epoch in range(self.epoch + 1, self.total_epochs):
@@ -69,15 +107,15 @@ class GlowTrainer(Trainer):
     update = stage != self.Stage.EVAL
     train_metrics = deepcopy(self._metrics)
     start = time.time()
+    if not update:
+      self._recalibrate_batchnorm()
     self.model.train(update)
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for batch in tqdm(self.train_dl, leave=False, file=tqdm_file):
       x = batch["x"].to(self.device)
 
-      # dequantize data
-      x += torch.rand_like(x) / 256
-      x = torch.clamp(x, 0, 1)
+      x = self._dequantize(x)
 
       _, log_likelihood, _ = self.model(x)
       loss = -torch.mean(log_likelihood)
@@ -100,11 +138,13 @@ class GlowTrainer(Trainer):
   def val(self):
     val_metrics = deepcopy(self._metrics)
     start = time.time()
+    self._recalibrate_batchnorm()
     self.model.eval()
+    generator = self._eval_generator()
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for batch in tqdm(self.val_dl, leave=False, file=tqdm_file):
-      x = batch["x"].to(self.device)
+      x = self._dequantize(batch["x"].to(self.device), generator)
 
       _, log_likelihood, _ = self.model(x)
       loss = -torch.mean(log_likelihood)
@@ -120,11 +160,13 @@ class GlowTrainer(Trainer):
   def test(self): 
     test_metrics = deepcopy(self._metrics)
     start = time.time()
+    self._recalibrate_batchnorm()
     self.model.eval()
+    generator = self._eval_generator()
     # Get the original terminal stdout if logger has redirected it
     tqdm_file = getattr(sys.stdout, 'terminal', sys.stdout)
     for batch in tqdm(self.test_dl, leave=False, file=tqdm_file):
-      x = batch["x"].to(self.device)
+      x = self._dequantize(batch["x"].to(self.device), generator)
 
       _, log_likelihood, _ = self.model(x)
       loss = -torch.mean(log_likelihood)

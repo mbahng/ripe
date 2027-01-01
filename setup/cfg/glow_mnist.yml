@@ -14,33 +14,35 @@ run:
     split: [0.6, 0.2, 0.2]          # train/val/test split
     train: 
       subsample: 1.0                
-      batch_size: 32
+      batch_size: 64
       num_workers: 1
       persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
       pin_memory: True
     val: 
       subsample: 1.0
-      batch_size: 32
+      batch_size: 64
       num_workers: 1
       persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
       pin_memory: True
     test: 
       subsample: 1.0
-      batch_size: 32
+      batch_size: 64
       num_workers: 1
       persistent_workers: True     # keep loader workers alive across epochs (needs num_workers > 0)
       pin_memory: True
 
   epoch: 0
-  total_epochs: 10
+  total_epochs: 61                # epoch 0 is the untrained baseline, so this trains 60 epochs
+  bn_recalibration_batches: 100   # before each evaluation, recompute the BatchNorm running statistics from this many train batches (0 = off)
   dequantize: True
 
   model:
     name: "glow"
     checkpoint: "" 
     input_shape: [1, 28, 28]
-    n_scales: 2
-    flow_depth: 3
+    sample_temperature: 1.0         # the latents are drawn from N(0, T^2 I) when sampling (1 = the model's own density); lower is cleaner and less diverse, and does not affect training or the loss
+    n_scales: 2                     # every scale starts with a squeeze, so a 28 x 28 image allows two (28 -> 14 -> 7); each but the last ends in a factor-out
+    flow_depth: 10                  # steps of (ActNorm, invertible 1x1 convolution, affine coupling) per scale
 
     logit_transform: 
       alpha: 0.05   # small constant to avoid log(0)
@@ -53,12 +55,12 @@ run:
 
     affine_coupling_layer2d: 
       resnet: 
-        latent_channel: 8
-        n_blocks: 3
+        latent_channel: 64
+        n_blocks: 4
         block: 
-          normalizations: [True, True]
+          normalizations: [False, False]   # BatchNorm inside the blocks made the RealNVP val loss unstable; the coupling layers keep their own input BatchNorm
           activations: ["relu", "relu"]
-          channels: [8, 8, 8] 
+          channels: [64, 64, 64] 
           kernel_sizes: [3, 3] 
           strides: [1, 1] 
           paddings: [1, 1] 
@@ -75,16 +77,16 @@ run:
     all:                            # one optimizer over every parameter
       name: "adam"
       checkpoint: ""                  
-      lr: 1e-4
-      weight_decay: 1e-5
+      lr: 1.0e-3
+      weight_decay: 0.0               # the convolutions are weight-normalised, so L2 decay only shrinks the direction of channels that get no gradient toward norm 0, where the weight-norm backward overflows to NaN (it did after ~2500 steps at 1e-5)
       betas: [0.9, 0.999]             # torch's Adam default, which this config used implicitly
 
 log:
   savedir: ""                       
   checkpoint: 
-    every: 5 
+    every: 20                     # a checkpoint is ~100 MB at this size
     model: True 
-    optimizer: True
+    optimizer: False
   save_best:                        # each entry states its direction: max or min
     - val.average_loss: min         # links saved/<run>/best_val.average_loss to the lowest-loss epoch
   visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
