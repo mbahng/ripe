@@ -53,10 +53,6 @@ class NICE(nn.Module):
           if normalizations[i]: 
             self.layers.append(nn.BatchNorm1d(dimensions[i+1]) )
           self.layers.append(activation(activations[i]))
-        # zero-initialised output layer, so that every additive coupling layer starts as the identity
-        last_linear = [m for m in self.layers if isinstance(m, nn.Linear)][-1]
-        nn.init.zeros_(last_linear.weight)
-        nn.init.zeros_(last_linear.bias)
 
       def forward(self, x): 
         return self.layers(x)
