@@ -4,22 +4,189 @@
 
    Each figure is `scripts/explain.py` run on the trained model: four val images spread evenly over the val set, each under its prediction (green when right, red when wrong), followed by the prototypes the prediction rests on. For each prototype, "this" is the image under that prototype's activation, and "looks like that" is the training image the prototype comes from, boxed at the region that defines it. ProtoPNet, TesNet and Deformable ProtoPNet show their three largest contributions to the predicted class (similarity x last-layer weight); ProtoTree shows the three nodes on the image's hard-routed path whose prototype it resembles most. The trunks (`saved/backbones/bioscan1m_resnet{34,50}`) are staged classifier checkpoints, not downloads; see `.claude/docs/cluster.md`, "Staging backbones".
 
-### ProtoPNet (ResNet-34) on CUB-200
+### ProtoPNet on CUB-200
+
+   All six backbones of the ProtoPNet paper's comparison table (Chen et al. 2019, Table 1) on bounding-box-cropped CUB-200-2011, trained with the paper's recipe: batch 80 (32 for ResNet-152 and DenseNet-161, which do not fit 16 GB at 80), 2000 prototypes of width 128, warm 5 epochs, cluster 0.8, separation -0.08, l1 1e-4, Adam with the paper's rates, push every 10 epochs, 20 last-layer epochs, and the paper's rotation / shear / skew / flip augmentation drawn online instead of 40 offline copies. Val is a stratified 10% of the published train split (the paper trains on all of it) and test is the published test split. The VGGs are the batch-norm variants, since those are the weights staged here; the paper's are plain. Each number is one seed, against the paper's mean over runs.
+
+   Each gif is `explain_grid.png` over the epochs (thinned to 40 frames by `scripts/make_gif.py`): twelve val images spread evenly over the val set, the same twelve every frame, three per row. Every sample sits on a tile that is green when the prediction is right and red when wrong, and holds three panels: the image under its prediction, the image under the activation of the prototype that supports the prediction most (similarity x last-layer weight; "this"), and the training image that prototype was projected onto, boxed at the region that defines it ("looks like that"). Before the first push the last panel is the nearest image of a fixed 4000-image subset of train rather than a projection. The tables are the run's last epoch, the loss is the total training objective per sample, and the times were measured on an RTX 5070 Ti.
+
+   | backbone | paper (test) | ours (test) |
+   |---|---|---|
+   | ResNet-34 | 79.2 | 80.1 |
+   | VGG16-BN | 76.1 | 76.1 |
+   | VGG19-BN | 78.0 | 76.6 |
+   | DenseNet-121 | 80.2 | 78.1 |
+   | ResNet-152 | 78.0 | 80.2 |
+   | DenseNet-161 | 80.1 | 82.4 |
+
+#### ResNet-34 on CUB-200
 
    ```
    python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_cub200.yml
    ```
-   ![image](saved/fig/protopnet_resnet34_cub200_preview.gif)
+   ![image](saved/fig/protopnet_resnet34_cub200.gif)
 
-   The gif is `explain_grid.png` over the epochs: twelve val images spread evenly over the val set, the same twelve every frame, three per row. Each sample is laid out like the BIOSCAN figures below with one prototype: the image under its prediction (green when right, red when wrong), the image under the activation of the prototype that supports the prediction most (similarity x last-layer weight; "this"), and the training image that prototype was projected onto, boxed at the region that defines it ("looks like that"). Before the first push the last panel is the nearest training image of the prototype's class rather than its projection. **This gif is a 10-epoch preview of the layout** (5 warm epochs, then a short joint stage ending in a push, command below); the full-run gif is still to be regenerated, and the table is from the full run. The config follows the ProtoPNet paper (Chen et al. 2019) on bounding-box-cropped CUB: batch 80, 2000 prototypes of width 128, warm 5 epochs, cluster 0.8, separation -0.08, l1 1e-4, Adam with the paper's rates, push every 10 epochs, 20 last-layer epochs, and the paper's rotation / shear / skew / flip augmentation drawn online instead of 40 offline copies. Val is a stratified 10% of the published train split and test is the published test split. The paper reports 79.2 +/- 0.1 test accuracy for ResNet-34.
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.0234 |
+   | val | 0.7967 | 0.7967 | 0.9517 |
+   | test | 0.8008 | 0.8029 | 0.9820 |
 
-   | split | accuracy | loss |
-   |---|---|---|
-   | train | 1.0000 | -0.0238 |
-   | val | 0.7967 | 0.9779 |
-   | test | 0.7967 | 0.9772 |
+   Best val accuracy 0.8083 at epoch 60 (the run's last epoch is 125); total time 13 min 15 s on an RTX 5070 Ti.
 
-   Best val accuracy 0.8067 at epoch 74 (the run's last epoch is 125); total time 16 min 12 s on an RTX 5070 Ti.
+#### VGG16-BN on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_vgg16_bn_cub200.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9996 | 0.9996 | 0.0239 |
+   | val | 0.7833 | 0.7833 | 1.0671 |
+   | test | 0.7613 | 0.7630 | 1.1232 |
+
+   Best val accuracy 0.7867 at epoch 80 (the run's last epoch is 125); total time 41 min 36 s on an RTX 5070 Ti.
+
+#### VGG19-BN on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg19_bn_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_vgg19_bn_cub200.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9998 | 0.9998 | 0.0146 |
+   | val | 0.7617 | 0.7617 | 1.0885 |
+   | test | 0.7656 | 0.7681 | 1.1202 |
+
+   Best val accuracy 0.7700 at epoch 54 (the run's last epoch is 125); total time 48 min 0 s on an RTX 5070 Ti.
+
+#### DenseNet-121 on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet121_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_densenet121_cub200.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.0134 |
+   | val | 0.7900 | 0.7900 | 0.9906 |
+   | test | 0.7812 | 0.7830 | 1.0060 |
+
+   Best val accuracy 0.7967 at epoch 54 (the run's last epoch is 125); total time 26 min 10 s on an RTX 5070 Ti.
+
+#### ResNet-152 on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet152_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_resnet152_cub200.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.0307 |
+   | val | 0.8000 | 0.8000 | 1.1258 |
+   | test | 0.8020 | 0.8036 | 1.0973 |
+
+   Best val accuracy 0.8183 at epoch 90 (the run's last epoch is 125); total time 44 min 49 s on an RTX 5070 Ti.
+
+#### DenseNet-161 on CUB-200
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet161_cub200.yml
+   ```
+   ![image](saved/fig/protopnet_densenet161_cub200.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.0340 |
+   | val | 0.8300 | 0.8300 | 0.8674 |
+   | test | 0.8243 | 0.8266 | 0.9271 |
+
+   Best val accuracy 0.8333 at epoch 44 (the run's last epoch is 125); total time 50 min 21 s on an RTX 5070 Ti.
+
+### ProtoPNet on BIOSCAN-1M
+
+   The same six backbones on BIOSCAN-1M (506 species, 5 prototypes each), with the frames laid out as above. These are gif runs, not the staged models of the sweeps: the trunks start from ImageNet weights rather than a classifier trained on BIOSCAN, and the schedule is short (3 warm, 20 joint, 3 last-layer epochs, push at joint epoch 10), so their accuracy is far below the ResNet-50 teaser further down, and there is no paper number to compare with.
+
+#### ResNet-34 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_resnet34_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.6558 | 0.6558 | 1.5264 |
+   | val | 0.5278 | 0.5617 | 1.9118 |
+   | test | 0.5286 | 0.5683 | 1.9203 |
+
+   Best val accuracy 0.5278 at epoch 26 (the run's last epoch is 26); total time 15 min 8 s on an RTX 5070 Ti.
+
+#### VGG16-BN on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_vgg16_bn_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.5814 | 0.5814 | 1.7810 |
+   | val | 0.4462 | 0.4798 | 2.1604 |
+   | test | 0.4449 | 0.4857 | 2.1608 |
+
+   Best val accuracy 0.4462 at epoch 26 (the run's last epoch is 26); total time 56 min 3 s on an RTX 5070 Ti.
+
+#### VGG19-BN on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg19_bn_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_vgg19_bn_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.5832 | 0.5831 | 1.7586 |
+   | val | 0.4653 | 0.4992 | 2.1216 |
+   | test | 0.4657 | 0.5030 | 2.1287 |
+
+   Best val accuracy 0.4948 at epoch 25 (the run's last epoch is 26); total time 1 h 5 min on an RTX 5070 Ti.
+
+#### DenseNet-121 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet121_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_densenet121_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.7601 | 0.7601 | 1.2568 |
+   | val | 0.5950 | 0.6287 | 1.7734 |
+   | test | 0.5866 | 0.6307 | 1.7872 |
+
+   Best val accuracy 0.6089 at epoch 25 (the run's last epoch is 26); total time 31 min 31 s on an RTX 5070 Ti.
+
+#### ResNet-152 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet152_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_resnet152_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.4397 | 0.4397 | 2.1635 |
+   | val | 0.3448 | 0.3800 | 2.4405 |
+   | test | 0.3461 | 0.3829 | 2.4595 |
+
+   Best val accuracy 0.3721 at epoch 25 (the run's last epoch is 26); total time 1 h 0 min on an RTX 5070 Ti.
 
 ### ProtoPNet (ResNet-50)
 
@@ -283,7 +450,7 @@
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` and, for the prototype models, `warm_optimizer.pt`, `joint_optimizer.pt` and `last_layer_optimizer.pt`, every N epochs. `--resume` only restarts from an epoch that has all four. `Logger.save`.
    - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric (`val.accuracy`, `val.average_loss`, ...) whose best epoch to keep. The direction is mandatory: a bare `val.accuracy` raises, because whether higher or lower is better is not something to guess. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch (e.g. `best_val.accuracy -> 0004`), and that epoch gets a checkpoint (`model.pt`, plus `optimizer.pt` if `checkpoint.optimizer`) and every `visualize` figure, even where `checkpoint.every` or a figure's `every` would have skipped it. What was written only because the epoch was best is deleted once no `best_*` link points at it, so each metric costs at most one extra epoch; scheduled checkpoints and figures are never deleted, nor is the epoch a `--resume` started from. `--resume` reads the current bests back from the links. `Logger._update_best`.
-   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`. The prototype models also have `explain_batch`: the "this looks like that" figure, saved as `explain_batch.png`; and ProtoPNet (with TesNet and Deformable ProtoPNet) has `explain_grid`, twelve val images, three per row, each as image / heat map of its top prototype / that prototype's boxed source patch (`ProtoPNetTrainer.explain_grid`).
+   - `visualize.<name>.every`: draw the figure `<name>` every N epochs and save it as `<epoch>/<name>.png` (and to wandb when it is on). `<name>` is the trainer method that returns a matplotlib figure, so a trainer offers as many figures as it has such methods and each config chooses its own schedule for each. A classifier has `predict_batch`: 30 val images spread over the val set, the same ones every epoch, each tile bordered and tinted green when the prediction is right and red when wrong. Drawing a figure never changes the training that follows, because the random state is restored afterwards. `Logger._visualize`, `SupervisedTrainer.predict_batch`. The prototype models also have `explain_batch`: the "this looks like that" figure, saved as `explain_batch.png`; and ProtoPNet (with TesNet and Deformable ProtoPNet) has `explain_grid`, twelve val images, three per row, each on a green or red tile (right or wrong) as image / heat map of its top prototype / that prototype's boxed source patch (`ProtoPNetTrainer.explain_grid`).
    - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.

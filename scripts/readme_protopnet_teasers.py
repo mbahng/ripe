@@ -42,6 +42,17 @@ def duration(seconds):
   return f"{hours} h {minutes} min" if hours else f"{minutes} min {seconds} s"
 
 
+INTRO = {
+  "cub200": """   All six backbones of the ProtoPNet paper's comparison table (Chen et al. 2019, Table 1) on bounding-box-cropped CUB-200-2011, trained with the paper's recipe: batch 80 (32 for ResNet-152 and DenseNet-161, which do not fit 16 GB at 80), 2000 prototypes of width 128, warm 5 epochs, cluster 0.8, separation -0.08, l1 1e-4, Adam with the paper's rates, push every 10 epochs, 20 last-layer epochs, and the paper's rotation / shear / skew / flip augmentation drawn online instead of 40 offline copies. Val is a stratified 10% of the published train split (the paper trains on all of it) and test is the published test split. The VGGs are the batch-norm variants, since those are the weights staged here; the paper's are plain. Each number is one seed, against the paper's mean over runs.
+
+   Each gif is `explain_grid.png` over the epochs (thinned to 40 frames by `scripts/make_gif.py`): twelve val images spread evenly over the val set, the same twelve every frame, three per row. Every sample sits on a tile that is green when the prediction is right and red when wrong, and holds three panels: the image under its prediction, the image under the activation of the prototype that supports the prediction most (similarity x last-layer weight; "this"), and the training image that prototype was projected onto, boxed at the region that defines it ("looks like that"). Before the first push the last panel is the nearest image of a fixed 4000-image subset of train rather than a projection. The tables are the run's last epoch, the loss is the total training objective per sample, and the times were measured on an RTX 5070 Ti.
+""",
+  "bioscan1m": """   The same six backbones on BIOSCAN-1M (506 species, 5 prototypes each), with the frames laid out as above. These are gif runs, not the staged models of the sweeps: the trunks start from ImageNet weights rather than a classifier trained on BIOSCAN, and the schedule is short (3 warm, 20 joint, 3 last-layer epochs, push at joint epoch 10), so their accuracy is far below the ResNet-50 teaser further down, and there is no paper number to compare with.
+""",
+  "caninv": """   The same six backbones on Canadian invertebrates (494 species, 5 prototypes each), on the same short ImageNet-initialised schedule as BIOSCAN-1M above.
+"""}
+
+
 for key, title, run_fmt, cfg_fmt in DATASETS:
   rows = []
   for b, label in BACKBONES:
@@ -52,6 +63,7 @@ for key, title, run_fmt, cfg_fmt in DATASETS:
   if not rows:
     continue
   print(f"### ProtoPNet on {title}\n")
+  print(INTRO[key])
   if key == "cub200":
     print("   | backbone | paper (test) | ours (test) |\n   |---|---|---|")
     for b, label, _, s in rows:
