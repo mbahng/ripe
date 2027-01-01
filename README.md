@@ -188,6 +188,21 @@
 
    Best val accuracy 0.3721 at epoch 25 (the run's last epoch is 26); total time 1 h 0 min on an RTX 5070 Ti.
 
+#### DenseNet-161 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet161_bioscan1m_gif.yml
+   ```
+   ![image](saved/fig/protopnet_densenet161_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.7223 | 0.7222 | 1.5733 |
+   | val | 0.5523 | 0.6124 | 2.0831 |
+   | test | 0.5478 | 0.6062 | 2.1023 |
+
+   Best val accuracy 0.5705 at epoch 20 (the run's last epoch is 26); total time 1 h 8 min on an RTX 5070 Ti.
+
 ### ProtoPNet (ResNet-50)
 
    ```
