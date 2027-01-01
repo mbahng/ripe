@@ -1,38 +1,42 @@
 # GAN
 
-   An implementation of variants of GANs.
+   A GAN with MLP generator and discriminator (Goodfellow et al. 2014), on MNIST and on a 2-D moons density.
 
-   Each figure is what the run writes to `saved/<run>/<epoch>/` at its last epoch (`log.visualize` asks for it every epoch in both configs): the `sample` grid for MNIST and the `distribution` plot (generated vs true samples, and the discriminator's D(x)) for moons.
+   Each figure is an animation of what a run saves into `saved/<run>/<epoch>/` (every epoch here, by `log.visualize`; the gifs keep every second epoch for MNIST and every sixth for moons): the `sample` grid for MNIST, and the `distribution` plot (generated against true samples, and the discriminator's D(x)) for moons. The MNIST grid is drawn from the same 30 latent vectors every epoch, so successive frames show one set of noise vectors through a generator that is improving. The gifs are assembled afterwards from those saved frames and copied into `saved/fig/`; the code itself writes only the frames. The table under each is that run's final epoch. Both losses are means over the batches of one pass, so the three splits are comparable; they are the discriminator's cross entropy (with the label smoothing below, for MNIST) and the generator's non-saturating loss. A GAN's losses do not say which epoch is best, so there is no best-epoch line: the last epoch is the result. Times are the wall clock of the whole `python main.py` call on an RTX 5070 Ti, data loading and startup included.
 
 ### MNIST
+
+   A 5-layer generator (latent 128, widths 256, 512, 1024, BatchNorm and ReLU, a sigmoid onto [0, 1]) against a 3-layer discriminator (512, 256, LeakyReLU), Adam at 2e-4 with batch size 64 for 100 epochs. The discriminator is deliberately the smaller network: with 1024-512-256 the generator collapses onto one to four digits, and with this size a classifier trained on MNIST assigns 5,000 generated images to all ten classes (fractions 0.11, 0.21, 0.02, 0.07, 0.08, 0.05, 0.07, 0.14, 0.13, 0.13, entropy 2.16 of a possible 2.30).
 
    ```
    python main.py --cfg setup/cfg/gan_on_mnist.yml
    ```
-   ![image](saved/fig/mnist.png)
+   ![image](saved/fig/gan_on_mnist.gif)
 
    | split | discriminator loss | generator loss |
    |---|---|---|
-   | train | 16.0285 | -6.8798 |
-   | val | 6064.1453 | -5987.7839 |
-   | test | 6003.8755 | -6022.3536 |
+   | train | 1.0497 | 1.8488 |
+   | val | 1.1953 | 1.8524 |
+   | test | 1.2085 | 1.8708 |
 
-   Lowest val generator loss -5987.7839 at epoch 9 (the run's last epoch is 9); total time 42 s on an RTX 5070 Ti. Each loss is the sum of the per-batch losses over one pass, so it scales with the number of batches in the split: train, val and test are not comparable with each other, and the two losses of a GAN oppose each other, so neither says how good the samples are.
+   Final epoch 100; total time 3 min 32 s on an RTX 5070 Ti.
 
 ### Moons
+
+   A 3-layer generator (latent 64, widths 64, 64) against a 3-layer discriminator (64, 64), Adam at 1e-3 with batch size 32 and 2 discriminator steps per generator step, for 300 epochs. Both moons are matched and the discriminator is at D(x) = 0.5 across the data, which is the GAN equilibrium: the losses below are 2 ln 2 = 1.386 for the discriminator and ln 2 = 0.693 for the generator, to two digits, on all three splits.
 
    ```
    python main.py --cfg setup/cfg/gan_on_moons.yml
    ```
-   ![image](saved/fig/moons.png)
+   ![image](saved/fig/gan_on_moons.gif)
 
    | split | discriminator loss | generator loss |
    |---|---|---|
-   | train | 151.5089 | -38.4038 |
-   | val | 114.8993 | -57.0169 |
-   | test | 114.4322 | -57.1569 |
+   | train | 1.3756 | 0.6896 |
+   | val | 1.3742 | 0.6967 |
+   | test | 1.3792 | 0.6939 |
 
-   Lowest val generator loss -67.2230 at epoch 0, the untrained generator (the run's last epoch is 9); total time 10 s on an RTX 5070 Ti. The criterion picks the untrained model because a GAN's losses do not rank epochs; the figure is the last epoch. Each loss is the sum of the per-batch losses over one pass, so it scales with the size of the split.
+   Final epoch 300; total time 1 min 40 s on an RTX 5070 Ti.
 
 # Setup
 
@@ -49,7 +53,7 @@
    A run is described entirely by one YAML file. This is `setup/cfg/gan_on_mnist.yml`:
    ```
    name: ""                          # run name, empty = timestamp
-   n_gpus: 0                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
+   n_gpus: 1                         # 0 = cpu, 1 = cuda:0, >1 = multi-gpu setup
    seed: 1
 
    run: 
@@ -67,44 +71,45 @@
        split: [0.6, 0.2, 0.2]          # train/val/test fractions; for datasets with a published test split only the first two are used, to carve val out of train
        train: 
          subsample: 1.0                # float in (0, 1], fraction of the split to use
-         batch_size: 32
+         batch_size: 64
          num_workers: 1
          persistent_workers: True
          pin_memory: True
        val: 
          subsample: 1.0
-         batch_size: 32
+         batch_size: 64
          num_workers: 1
          persistent_workers: True
          pin_memory: True
        test: 
          subsample: 1.0
-         batch_size: 32
+         batch_size: 64
          num_workers: 1
          persistent_workers: True
          pin_memory: True
 
      epoch: 0
-     total_epochs: 10
+     total_epochs: 101                # epoch 0 is the untrained baseline, so this trains 100 epochs
      n_critic: 1                     # discriminator steps per generator step
 
      model:                            # generator maps latent dimensions[0] to data space; discriminator maps data to a logit
        name: "gan"
        checkpoint: ""
-       generator: 
-         dimensions: [128, 256, 784]
-         normalizations: [True, True] 
-         activations: ["relu", "sigmoid"]
-       discriminator: 
-         dimensions: [784, 256, 128, 1]
-         normalizations: [False, True, False] 
-         activations: ["relu", "relu", ""]     # last layer is linear: the discriminator outputs a logit, the trainer applies logsigmoid
+       generator:                      # a deep generator (latent 128 -> 1024 -> 784, BatchNorm, ReLU, a sigmoid onto [0, 1])
+         dimensions: [128, 256, 512, 1024, 784]
+         normalizations: [True, True, True, False]
+         activations: ["relu", "relu", "relu", "sigmoid"]
+       discriminator:                  # smaller than the generator's last layers on purpose: with 1024-512-256 it wins, and the generator collapses onto one or two digits
+         dimensions: [784, 512, 256, 1]
+         normalizations: [False, False, False]
+         activations: ["leaky_relu", "leaky_relu", ""]     # last layer is linear: the discriminator outputs a logit, the trainer applies logsigmoid
 
      loss: 
-       name: "adversarial"             # the trainer computes the minimax losses inline; this entry is not used by GANTrainer
+       name: "adversarial"             # GANLoss: the discriminator's cross entropy and the generator's non-saturating loss
+       label_smoothing: 0.1            # the discriminator's target for a real sample is 1 - this, which keeps it from becoming over-confident
 
      optimizer: 
-       all:                            # one Adam over both networks; toggle_grad picks which one a step updates
+       all:                            # one Adam over both networks; a step moves only the network whose loss it backpropagated
          name: "adam"                  # sgd, adam 
          checkpoint: ""                # checkpoint path to optimizer
          lr: 2.0e-4                    # learning rate
@@ -115,20 +120,18 @@
    log:
      savedir: ""                       # dummy, will be overrided by saved/name 
      checkpoint: 
-       every: 1
+       every: 50
        model: True 
        optimizer: True
-     save_best:                        # each entry states its direction: max or min
-       - val.generator_loss: min
-     visualize:                        # one key per figure, named after the trainer method that draws it
-       sample:                         # grid of generated images (image datasets only)
+     visualize:                        # one key per figure, named after the trainer method that draws it; saved as <epoch>/<key>.png
+       sample:
          every: 1
      diagnose: 
        every: 1
        weights: True 
        gradients: True 
      wandb: 
-       enabled: True
+       enabled: False
        entity: "bahngmc-duke-university" 
        project: ""
    ```
@@ -153,7 +156,7 @@
 
    **`run.epoch`, `run.total_epochs`, `run.n_critic`**: read by `src/trainer/gan.py`: `GANTrainer`.
    - `epoch`: the epoch to start from; `0` for a fresh run, and set from the checkpoint on `--resume`. `setup/cfg/__init__.py`: `Config._prepare_cfg_from_checkpoint`.
-   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set; the README figures are from the last training epoch, 9. `GANTrainer.run`; `main.py`: `main`.
+   - `total_epochs`: the run trains epochs `epoch + 1 … total_epochs − 1`, after an evaluation-only epoch 0 and before a final evaluation-only pass with the test set; the README figures and tables are from the last training epoch, 100 for MNIST and 300 for moons. `GANTrainer.run`; `main.py`: `main`.
    - `n_critic`: discriminator steps per generator step. Within each run of `n_critic + 1` consecutive batches, the first trains the generator and the rest the discriminator. `GANTrainer._train`.
 
    **`run.model`**: read by `src/model/__init__.py`: `init_model` (`case "gan"`), which builds `src/model/gan.py`: `GAN`. Which trainer runs is chosen from the same `name` (`src/trainer/base.py`: `Trainer.__new__`).
@@ -162,10 +165,11 @@
    - `generator.dimensions`: layer widths, latent dimension first and data dimension last; `GAN.Generator.sample` draws `z ~ N(0, I)` of size `dimensions[0]` on the generator's own device. `GAN.Generator`.
    - `discriminator.dimensions`: layer widths, data dimension first and `1` last. The discriminator flattens its input in `forward`. `GAN.Discriminator`.
    - `generator.normalizations`, `discriminator.normalizations`: one flag per layer; `True` adds a `BatchNorm1d` after that layer's `Linear`. `GAN.Generator`, `GAN.Discriminator`.
-   - `generator.activations`, `discriminator.activations`: one per layer, by name (`relu`, `sigmoid`, `""` for none, …). The discriminator's last one must be `""`: it outputs a logit, and the losses apply `logsigmoid` themselves. `src/utils.py`: `activation`.
+   - `generator.activations`, `discriminator.activations`: one per layer, by name (`relu`, `leaky_relu`, `sigmoid`, `""` for none, …). The discriminator's last one must be `""`: it outputs a logit, and the losses apply `logsigmoid` themselves. `src/utils.py`: `activation`.
 
    **`run.loss`**: read by `src/loss/loss.py`: `init_loss`.
-   - `name`: `adversarial`, which `init_loss` builds as `MSE`. **`GANTrainer` never calls it**: the minimax losses are computed inline in `GANTrainer._train`, `val` and `test`, as `−mean(logsigmoid(D(x)) + logsigmoid(−D(G(z))))` for the discriminator and `mean(logsigmoid(−D(G(z))))` for the generator.
+   - `name`: `adversarial`, which `init_loss` builds as `GANLoss` (`src/loss/loss.py`); the trainer calls its `discriminator` and `generator` methods. The discriminator's loss is `−mean(logsigmoid(D(x)) + logsigmoid(−D(G(z))))` (Eq 1 of the paper) and the generator's is the non-saturating `−mean(logsigmoid(D(G(z))))`, both written for the logit `D`. Both are batch means.
+   - `label_smoothing`: the discriminator's target for a real sample is `1 − label_smoothing` (one-sided, Salimans et al. 2016); fake samples keep target 0. `0` is the plain loss. `GANLoss`.
 
    **`run.optimizer.all`**: one Adam over the parameters of both networks. Read by `src/optimizer/__init__.py`: `init_optimizer`.
    - `name`: `sgd` or `adam`.
@@ -178,14 +182,12 @@
    - `savedir`: overwritten with `saved/<name>`; the value in the file is ignored. `setup/cfg/__init__.py`: `Config.__init__`.
    - Metrics are written to `<epoch>/metrics.json` (and wandb) every epoch; there is no key for it. `Logger.save`.
    - `checkpoint.every`, `checkpoint.model`, `checkpoint.optimizer`: save `model.pt` / `optimizer.pt` every N epochs. Both must have been on for `--resume` to find an epoch to restart from. `Logger.save`.
-   - `save_best`: a list of `{metric: max}` or `{metric: min}` entries, one per flattened metric whose best epoch to keep. The direction is mandatory: a bare `val.generator_loss` raises. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch, and that epoch gets a checkpoint and every `visualize` figure even where `checkpoint.every` or a figure's `every` would have skipped it; what was written only for being best is deleted once no `best_*` link points at it. `--resume` reads the current bests back from the links. Both configs track `val.generator_loss`, which is a placeholder: an adversarial loss is not a quality measure, and there is no better scalar here. `Logger._update_best`.
-   - `visualize.<name>.every`: draw the figure `<name>`, a trainer method that returns a matplotlib figure, every N epochs and save it as `<epoch>/<name>.png`. `GANTrainer` has two. `sample`: a 3 × 4 grid of generated images (image datasets only). `distribution`: generated vs true samples beside a heatmap of the discriminator's D(x) (2-D datasets only). `Logger._visualize`.
+   - `save_best`: (neither GAN config sets it: a GAN's losses do not rank epochs, and on moons the lowest val generator loss is the untrained model's.) A list of `{metric: max}` or `{metric: min}` entries, one per flattened metric whose best epoch to keep. The direction is mandatory: a bare `val.generator_loss` raises. Whenever a metric strictly improves, `saved/<run>/best_<metric>` is repointed at that epoch, and that epoch gets a checkpoint and every `visualize` figure even where `checkpoint.every` or a figure's `every` would have skipped it; what was written only for being best is deleted once no `best_*` link points at it. `--resume` reads the current bests back from the links. Both configs track `val.generator_loss`, which is a placeholder: an adversarial loss is not a quality measure, and there is no better scalar here. `Logger._update_best`.
+   - `visualize.<name>.every`: draw the figure `<name>`, a trainer method that returns a matplotlib figure, every N epochs and save it as `<epoch>/<name>.png`. `GANTrainer` has two. `sample`: a 5 × 6 grid of images from 30 fixed latent vectors (image datasets only). `distribution`: generated vs true samples beside a heatmap of the discriminator's D(x) (2-D datasets only). `Logger._visualize`.
    - `diagnose.every`: how often the weight and gradient histograms below are logged. `Logger.save`.
    - `diagnose.weights`, `diagnose.gradients`: per-parameter histograms, sent to wandb only. `Logger.save`, `_histogram`.
    - `abandon` (optional; `epoch`, `metric`, `below`): stop a run whose flattened metric is still below a threshold at a given epoch. Used by sweeps. `Logger.save`.
-   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. Both configs have it on, so run `wandb login` first, or set `WANDB_MODE=disabled`. `Logger.__init__`.
-
-   Note that `GANTrainer.val` and `GANTrainer.test` currently iterate over the **train** loader, so the `val.*` and `test.*` losses are computed on training data.
+   - `wandb.enabled`, `wandb.entity`, `wandb.project`: log metrics to Weights & Biases. Both configs have it off. `Logger.__init__`.
 
 # Run
 
@@ -376,14 +378,22 @@
 
    The minimax objective needs `log D(x)` and `log(1 − D(G(z)))`. With a sigmoid output, `D` rounds to exactly 0 or 1 in float32 once the discriminator is confident, and the log becomes `±inf` (the MNIST test loss did). Keeping the logit `ℓ` and writing `log D = logsigmoid(ℓ)`, `log(1 − D) = logsigmoid(−ℓ)` is the same objective and finite everywhere. The heatmap applies the sigmoid itself.
 
-### *One optimizer over both networks, with `toggle_grad` choosing which one a step trains.*
+### *One optimizer over both networks, and every gradient cleared before each step.*
 
-   The generator and discriminator are one `GAN` module, so they share one checkpoint and one `optimizer.all`. Before each step the trainer turns `requires_grad` on for the network being trained and off for the other, so the backward pass only computes the active network's gradients.
+   The generator and discriminator are one `GAN` module, so they share one checkpoint and one `optimizer.all`. Before each step the trainer turns `requires_grad` on for the network being trained and off for the other, and clears every gradient (`optimizer.zero_grad()`) before `backward`, so the step moves only that network. The earlier trainer cleared only the network being trained, which left the other's gradient from its own last step in place, and Adam stepped it again with it: the generator moved by the learning rate on every discriminator step and the discriminator on every generator step (measured: a change of 2e-4 in both, on every step), and that alone kept the MNIST GAN at noise.
+
+### *The generator minimises `−log D(G(z))`, not `log(1 − D(G(z)))`.*
+
+   The minimax generator loss has a vanishing gradient exactly when the generator is bad and the discriminator confident, which is where the generator needs it. The non-saturating form has the same fixed point and a strong gradient there (Goodfellow et al. 2014, Section 3). `GANLoss.generator`.
+
+### *`val` and `test` use their own loaders, and both losses are means.*
+
+   They used to iterate over the train loader, so the reported val and test losses were train losses, on alternate batches, summed. Each split now runs both losses on every batch of its own loader and reports means over batches, so the three splits are comparable.
 
 ### *`n_critic` sets the ratio of discriminator to generator steps.*
 
    Within every `n_critic + 1` consecutive batches, one trains the generator and `n_critic` train the discriminator. `gan_on_mnist.yml` uses 1 and `gan_on_moons.yml` uses 2. Making it a config key rather than a constant in the trainer lets a sweep search it.
 
-### *The MLP generator and discriminator stay shallow.*
+### *The discriminator is smaller than the generator.*
 
-   In the MLP, even adding one more fully connected layer caused mode collapse, and increasing the discriminator/generator ratio up to 50:1 together with other hyperparameter changes did not recover it.
+   Measured with a classifier trained on MNIST, on how many of the ten digits 5,000 generated images fall in (entropy of the class fractions, 2.30 if uniform): a 512-256 discriminator (LeakyReLU, no BatchNorm) against a 256-512-1024 generator reached 2.16 at epoch 50 and 2.17 at epoch 100 of a 150-epoch run, and 2.16 at epoch 100 of the run above. A 1024-512-256 discriminator against the same generator reached 1.2 to 1.4 (three to four digits) and, at a learning rate of 1e-4, 0 (all ones). A 256-512 generator against the 512-256 discriminator also collapsed onto ones, and BatchNorm in the discriminator made its eval-mode loss jump (train 0.03, val 6.6). One-sided label smoothing (0.1) made the samples crisper in the runs I compared but did not by itself restore coverage: with it, and a 1024-512-256 discriminator, each epoch still showed only three or four classes.
