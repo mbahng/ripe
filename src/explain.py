@@ -98,15 +98,22 @@ def explanation_figure(rows):
   return fig
 
 
-def grid_figure(tiles, rows: int, cols: int):
-  """A rows x cols grid of tiles, each an image under a caption (green if right, red if wrong).
+def grid_figure(groups, rows: int, cols: int):
+  """rows x cols samples, each three panels wide: the image, "this", "looks like that".
 
-  Each tile is a dict with "image" (uint8 (H, W, 3)), "caption" (text) and "correct" (bool).
+  The panels are those of explanation_figure with one prototype per sample, so a grid frame
+  reads like its rows. Each group is a dict with "image", "prediction", "correct", and
+  "this" / "that" as (panel, title) pairs.
   """
-  fig, axes = plt.subplots(rows, cols, figsize=(3.0 * cols, 3.4 * rows))
-  for ax, tile in zip(np.asarray(axes).flat, tiles):
-    ax.imshow(tile["image"])
-    ax.set_title(tile["caption"], fontsize=9, color="tab:green" if tile["correct"] else "tab:red")
+  fig, axes = plt.subplots(rows, 3 * cols, figsize=(2.6 * 3 * cols, 2.9 * rows))
+  axes = np.asarray(axes).reshape(rows, 3 * cols)
+  for group, axs in zip(groups, axes.reshape(-1, 3)):
+    axs[0].imshow(group["image"])
+    axs[0].set_title(group["prediction"], fontsize=10, color="tab:green" if group["correct"] else "tab:red")
+    for ax, (panel, title) in zip(axs[1:], (group["this"], group["that"])):
+      ax.imshow(panel)
+      ax.set_title(title, fontsize=8)
+  for ax in axes.flat:
     ax.axis("off")
   plt.tight_layout()
   return fig
