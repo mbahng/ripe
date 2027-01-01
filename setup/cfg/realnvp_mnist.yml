@@ -35,11 +35,13 @@ run:
   epoch: 0
   total_epochs: 41                # epoch 0 is the untrained baseline, so this trains 40 epochs
   dequantize: True
+  bn_recalibration_batches: 100   # before each evaluation, recompute the BatchNorm running statistics from this many train batches (0 = off); the running averages lag the weights and made the val loss jump by hundreds of nats between epochs
 
   model:
     name: "realnvp"
     checkpoint: "" 
     input_shape: [1, 28, 28]
+    sample_temperature: 1.0         # the latents are drawn from N(0, T^2 I) when sampling (1 = the model's own density); lower is cleaner and less diverse, and does not affect training or the loss
     n_scales: 3                     # each scale but the last ends in a squeeze and a factor-out; 3 scales beat 2 clearly in a one-epoch comparison
 
     logit_transform: 
@@ -91,7 +93,7 @@ run:
 log:
   savedir: ""                       # dummy, will be overrided by saved/name 
   checkpoint: 
-    every: 20                     # a checkpoint is ~100 MB at this size
+    every: 10                     # a checkpoint is ~100 MB at this size
     model: True 
     optimizer: False
   save_best:                        # each entry states its direction: max or min

@@ -177,6 +177,7 @@ class RealNVP(nn.Module):
     super().__init__()
     self.input_shape = kwargs["input_shape"] 
     self.n_scales = kwargs["n_scales"]
+    self.sample_temperature = float(kwargs["sample_temperature"])
     self.device = None
 
     coupling_layers = []
@@ -230,46 +231,27 @@ class RealNVP(nn.Module):
       self.alpha = kwargs["alpha"]
     
     def forward(self, x, logdet_accum, z):
-      """x in [0, 1] -> y in (-inf, inf)"""
+      """
+      x in [0, 1] -> y in (-inf, inf), Eq (4) of the RealNVP paper (Dinh et al. 2017, Section 4.1):
 
-      # restrict data
-      x *= 2.                   # [0, 2]
-      x -= 1.                   # [-1, 1]
-      x *= (1 - 2 * self.alpha) # [-0.9, 0.9]
-      x += 1.                   # [0.1, 1.9]
-      x /= 2.                   # [0.05, 0.95]
+          s = alpha + (1 - 2 alpha) x,    y = logit(s) = log s - log(1 - s),
 
-      
-      # Apply logit with numerical stability
-      # Map [0, 1] -> [alpha, 1-alpha] to avoid log(0)
-      x_scaled = self.alpha + (1 - 2 * self.alpha) * x
-      y = torch.log(x_scaled) - torch.log(1 - x_scaled)
-      
-
-      # logit data
-      logit_x = torch.log(x) - torch.log(1. - x)
-
-      # log-determinant of Jacobian from the transform
-      pre_logit_scale = torch.tensor(
-          np.log(1 - 2 * self.alpha) - np.log(2 * self.alpha))
-      log_diag_J = F.softplus(logit_x) + F.softplus(-logit_x) \
-          - F.softplus(-pre_logit_scale)
-
+      so that the data is kept off 0 and 1, where the logit diverges. dy/dx = (1 - 2 alpha) / (s (1 - s)),
+      so log |det J| = sum over pixels of  log(1 - 2 alpha) - log s - log(1 - s)
+                     = sum over pixels of  log(1 - 2 alpha) + softplus(y) + softplus(-y).
+      """
+      s = self.alpha + (1 - 2 * self.alpha) * x
+      y = torch.log(s) - torch.log(1 - s)
+      log_diag_J = np.log(1 - 2 * self.alpha) + F.softplus(y) + F.softplus(-y)
       logdet = torch.sum(log_diag_J, dim=(1, 2, 3))
-      
       return y, logdet_accum + logdet, z
     
     def inverse(self, y, z):
       """y in (-inf, inf) -> x in [0, 1]"""
-      # Apply sigmoid to map back to [alpha, 1-alpha]
-      x_scaled = torch.sigmoid(y)
-      
-      # Invert the linear scaling: x = (x_scaled - alpha) / (1 - 2*alpha)
-      x = (x_scaled - self.alpha) / (1 - 2 * self.alpha)
-      
-      # Clamp to ensure bounds (handles numerical errors)
-      x = torch.clamp(x, 0, 1)
-      return x, z
+      s = torch.sigmoid(y)
+      x = (s - self.alpha) / (1 - 2 * self.alpha)
+      # clamp to ensure bounds (handles numerical errors)
+      return torch.clamp(x, 0, 1), z
 
   class AffineCouplingLayer2d(nn.Module): 
     """
@@ -285,8 +267,8 @@ class RealNVP(nn.Module):
       self.input_shape = input_shape
       self.register_buffer("mask", self._init_mask(mask)) # type: ignore 
 
-      self.s = self.ResidualCNN(self.input_shape, **kwargs["resnet"])
-      self.t = self.ResidualCNN(self.input_shape, **kwargs["resnet"])
+      self.s = self.ResidualCNN(self.input_shape, bounded=True, **kwargs["resnet"])
+      self.t = self.ResidualCNN(self.input_shape, bounded=False, **kwargs["resnet"])
 
     class ResidualCNN(nn.Module): 
       """
@@ -294,9 +276,12 @@ class RealNVP(nn.Module):
       Uses pre-activation residual blocks (BN -> ReLU -> Conv).
       """
 
-      def __init__(self, input_shape, **kwargs):
+      def __init__(self, input_shape, bounded: bool = True, **kwargs):
         super().__init__()
         self.input_shape = input_shape
+        # the log-scale s is bounded, s = scale * tanh(.), for numerical stability; the translation t is not
+        # (Dinh et al. 2017's reference code bounds only s), so t can reach the +-4 a logit-space pixel needs
+        self.bounded = bounded
         self.n_blocks = kwargs["n_blocks"]
         self.latent_channel = kwargs["latent_channel"]
         self.use_skip = kwargs["use_skip"]
@@ -325,9 +310,14 @@ class RealNVP(nn.Module):
         self.bn_out = nn.BatchNorm2d(self.latent_channel)
         self.relu_out = nn.ReLU()
         self.conv_output = weight_norm(nn.Conv2d(self.latent_channel, C, kernel_size=1)) # type: ignore
+        # zero-initialised, so that s = 0 and t = 0 and every coupling layer starts as the identity
+        # (otherwise 16+ random affine layers start the loss at ~1e5 nats, see the Glow reference code)
+        self.conv_output.parametrizations.weight.original0.data.zero_() # type: ignore  # the weight-norm gain g
+        self.conv_output.bias.data.zero_()
         
-        # For numerical stability, apply tanh and then scale  
-        self.scale = nn.Parameter(torch.ones(1))
+        if self.bounded:
+          # For numerical stability, apply tanh and then scale  
+          self.scale = nn.Parameter(torch.ones(1))
       
       class ResidualBlock(nn.Module):
         """Pre-activation residual block: BN -> ReLU -> Conv -> BN -> ReLU -> Conv"""
@@ -394,7 +384,8 @@ class RealNVP(nn.Module):
         x = self.conv_output(x)
         
         # Numerical stability
-        x = torch.tanh(x) * self.scale
+        if self.bounded:
+          x = torch.tanh(x) * self.scale
         return x
 
     def _init_mask(self, mask: Mask) -> Tensor: 
@@ -530,7 +521,7 @@ class RealNVP(nn.Module):
 
     # Compute log probability
     nonbatch_dims = list(range(1, len(x.size())))
-    K = np.prod(x.shape[1:])  # Total dimensions
+    K = np.prod(self.input_shape)  # total dimensions of the data, not of what is left after the factor-outs
 
     log_density_z = torch.sum(self.latent_prior.log_prob(torch.concat((x, z), dim=1)), dim=nonbatch_dims) # type: ignore
     log_density_x = log_density_z + logdet_accum
@@ -547,8 +538,14 @@ class RealNVP(nn.Module):
     return y
 
   def sample(self, n_samples: int): 
-    y = self.latent_prior.sample([n_samples, *self.odim_x]).to(self.device)
-    z = self.latent_prior.sample([n_samples, *self.odim_z]).to(self.device)
+    """
+    Draw the latents from the Gaussian prior scaled by `sample_temperature` T, i.e. from
+    N(0, T^2 I), and invert. T = 1 samples the model's own density; T < 1 trades diversity for
+    cleaner samples, as is usual for flows (the density is concentrated away from where the
+    prior's tails land).
+    """
+    y = self.latent_prior.sample([n_samples, *self.odim_x]).to(self.device) * self.sample_temperature
+    z = self.latent_prior.sample([n_samples, *self.odim_z]).to(self.device) * self.sample_temperature
     return self.inverse(y, z)
 
 
