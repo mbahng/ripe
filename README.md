@@ -252,6 +252,21 @@
 
    Best val accuracy 0.3150 at epoch 26 (the run's last epoch is 26); total time 39 min 43 s on an RTX 5070 Ti.
 
+#### DenseNet-121 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet121_caninv_gif.yml
+   ```
+   ![image](saved/fig/protopnet_densenet121_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.6893 | 0.6892 | 1.4365 |
+   | val | 0.5196 | 0.5468 | 2.0999 |
+   | test | 0.5169 | 0.5435 | 2.0807 |
+
+   Best val accuracy 0.5196 at epoch 26 (the run's last epoch is 26); total time 19 min 18 s on an RTX 5070 Ti.
+
 ### ProtoPNet (ResNet-50)
 
    ```
