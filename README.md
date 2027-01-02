@@ -173,6 +173,21 @@
 
    Best val accuracy 0.8718 at epoch 70 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
 
+#### ResNet-152 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet152_bioscan1m_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet152_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9997 | 0.9997 | -0.1127 |
+   | val | 0.8558 | 0.8282 | 1.1634 |
+   | test | 0.8513 | 0.8293 | 1.2037 |
+
+   Best val accuracy 0.8585 at epoch 93 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
+
 ### ProtoPNet on Canadian invertebrates
 
    The same five ResNets on Canadian invertebrates (494 species, 5 prototypes each), each the winning trial of its ProtoPNet sweep on staged trunks, as for BIOSCAN-1M above.

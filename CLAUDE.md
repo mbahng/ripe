@@ -7,7 +7,7 @@
 - `main.py`, `sweep.py`: one run; the W&B sweep agent. `train_alp.py`, `train_alp_scratch.py`, `train_cal.py`: the multimodal drivers. `prototree_variants.py`: the confidence-deferral frontier for ProtoTrees.
 - `setup/cfg/<family>/`: run configs (`protopnet`, `prototree`, `tesnet`, `deformable`, `alp`, `cal`, `geneticcnn` and the classifier trunks); `setup/sweep/`: sweep specs; `setup/batch/`: batch manifests for `scripts/launch_sweeps.sh`.
 - `src/{dataset,model,loss,optimizer,trainer}/`: one factory per module; `src/explain.py` draws the "this looks like that" figure; `src/receptive_field.py` maps a feature cell to image pixels.
-- `scripts/`: the cluster-side scripts (they reach the cluster through the one central pull), `dry_run.py`, `explain.py`, `stage_backbone.py`, and the `check_*` guards on model arithmetic.
+- `scripts/`: the cluster-side scripts (they reach the cluster through the one central pull), `dry_run.py`, `explain.py`, `stage_backbone.py`, `make_gif.py` and `readme_protopnet_teasers.py` (the ProtoPNet gifs and their README block, both built from `saved/pp_*` runs), and the `check_*` guards on model arithmetic.
 - `analysis/`: scripts behind the ALP write-ups. `docs/references.md`: what is in each reference PDF (the PDFs are gitignored).
 - `saved/`: run outputs, untracked except `saved/fig/`; `saved/backbones/` holds the staged trunks and differs between mbarch and the cluster. `data/`, `src/model/pretrained/`: untracked.
 
