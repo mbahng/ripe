@@ -111,7 +111,7 @@
 
 ### ProtoPNet on BIOSCAN-1M
 
-   ProtoPNet with ResNet-18, -34, -50, -101 and -152 on BIOSCAN-1M (506 species, 5 prototypes each), the frames laid out as above. Each run is the winning trial of that trunk's ProtoPNet sweep (`.claude/docs/model-registry.md`), so its config carries the values the sweep sampled and its trunk is the classifier staged from the trunk sweep (`saved/backbones/bioscan1m_<trunk>`), not ImageNet weights: 3 warm epochs, 100 joint epochs with a push every 11th and early stopping on val balanced accuracy, 10 last-layer epochs. The accuracies are balanced accuracy in the registry and plain accuracy in the tables here.
+   ProtoPNet with ResNet-18, -34, -50, -101, -152, VGG16-BN and DenseNet-161 on BIOSCAN-1M (506 species, 5 prototypes each; VGG16-BN and DenseNet-161 are the only non-ResNet trunks with a ProtoPNet sweep), the frames laid out as above. Each run is the winning trial of that trunk's ProtoPNet sweep (`.claude/docs/model-registry.md`), so its config carries the values the sweep sampled and its trunk is the classifier staged from the trunk sweep (`saved/backbones/bioscan1m_<trunk>`), not ImageNet weights: 3 warm epochs, 100 joint epochs with a push every 11th and early stopping on val balanced accuracy, 10 last-layer epochs. The accuracies are balanced accuracy in the registry and plain accuracy in the tables here.
 
 #### ResNet-18 on BIOSCAN-1M
 
@@ -187,6 +187,21 @@
    | test | 0.8513 | 0.8293 | 1.2037 |
 
    Best val accuracy 0.8585 at epoch 93 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
+
+#### VGG16-BN on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_bioscan1m_best.yml
+   ```
+   ![image](saved/fig/protopnet_vgg16_bn_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9999 | 0.9999 | -0.1970 |
+   | val | 0.8226 | 0.7922 | 0.9704 |
+   | test | 0.8231 | 0.7903 | 0.9917 |
+
+   Best val accuracy 0.8289 at epoch 85 (the run's last epoch is 108); total time 4 h 3 min on an RTX 5070 Ti.
 
 ### ProtoPNet on Canadian invertebrates
 
