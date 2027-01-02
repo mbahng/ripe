@@ -203,6 +203,21 @@
 
    Best val accuracy 0.8289 at epoch 85 (the run's last epoch is 108); total time 4 h 3 min on an RTX 5070 Ti.
 
+#### DenseNet-161 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_densenet161_bioscan1m_best.yml
+   ```
+   ![image](saved/fig/protopnet_densenet161_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.2413 |
+   | val | 0.8736 | 0.8495 | 0.9493 |
+   | test | 0.8748 | 0.8500 | 0.9492 |
+
+   Best val accuracy 0.8765 at epoch 100 (the run's last epoch is 114); total time 5 h 14 min on an RTX 5070 Ti.
+
 ### ProtoPNet on Canadian invertebrates
 
    The same five ResNets on Canadian invertebrates (494 species, 5 prototypes each), each the winning trial of its ProtoPNet sweep on staged trunks, as for BIOSCAN-1M above.
