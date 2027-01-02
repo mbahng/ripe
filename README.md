@@ -158,9 +158,54 @@
 
    Best val accuracy 0.8794 at epoch 82 (the run's last epoch is 114); total time 2 h 15 min on an RTX 5070 Ti.
 
+#### ResNet-101 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet101_bioscan1m_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet101_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.1541 |
+   | val | 0.8690 | 0.8463 | 1.1005 |
+   | test | 0.8653 | 0.8445 | 1.1415 |
+
+   Best val accuracy 0.8718 at epoch 70 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
+
 ### ProtoPNet on Canadian invertebrates
 
    The same five ResNets on Canadian invertebrates (494 species, 5 prototypes each), each the winning trial of its ProtoPNet sweep on staged trunks, as for BIOSCAN-1M above.
+
+#### ResNet-18 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet18_caninv_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet18_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9997 | 0.9997 | -0.0667 |
+   | val | 0.7822 | 0.7817 | 1.4037 |
+   | test | 0.7752 | 0.7737 | 1.4129 |
+
+   Best val accuracy 0.7848 at epoch 105 (the run's last epoch is 114); total time 29 min 46 s on an RTX 5070 Ti.
+
+#### ResNet-34 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_caninv_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet34_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9984 | 0.9984 | -0.1365 |
+   | val | 0.8007 | 0.7999 | 1.1675 |
+   | test | 0.7972 | 0.8015 | 1.2047 |
+
+   Best val accuracy 0.8041 at epoch 86 (the run's last epoch is 114); total time 40 min 24 s on an RTX 5070 Ti.
 
 #### ResNet-101 on Canadian invertebrates
 
