@@ -207,6 +207,21 @@
 
    Best val accuracy 0.8041 at epoch 86 (the run's last epoch is 114); total time 40 min 24 s on an RTX 5070 Ti.
 
+#### ResNet-50 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet50_caninv_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet50_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 1.0000 | 1.0000 | -0.0153 |
+   | val | 0.8217 | 0.8233 | 1.5578 |
+   | test | 0.8264 | 0.8267 | 1.5618 |
+
+   Best val accuracy 0.8255 at epoch 104 (the run's last epoch is 114); total time 1 h 15 min on an RTX 5070 Ti.
+
 #### ResNet-101 on Canadian invertebrates
 
    ```
@@ -221,6 +236,21 @@
    | test | 0.8232 | 0.8275 | 1.3504 |
 
    Best val accuracy 0.8283 at epoch 114 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
+
+#### ResNet-152 on Canadian invertebrates
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet152_caninv_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet152_caninv.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9995 | 0.9995 | -0.1011 |
+   | val | 0.8064 | 0.8154 | 1.4331 |
+   | test | 0.8002 | 0.8059 | 1.4845 |
+
+   Best val accuracy 0.8100 at epoch 100 (the run's last epoch is 114); total time 0 min 1 s on an RTX 5070 Ti.
 
 ### ProtoPNet (ResNet-50)
 
