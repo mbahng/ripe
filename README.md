@@ -111,161 +111,71 @@
 
 ### ProtoPNet on BIOSCAN-1M
 
-   The same six backbones on BIOSCAN-1M (506 species, 5 prototypes each), with the frames laid out as above. These are gif runs, not the staged models of the sweeps: the trunks start from ImageNet weights rather than a classifier trained on BIOSCAN, and the schedule is short (3 warm, 20 joint, 3 last-layer epochs, push at joint epoch 10), so their accuracy is far below the ResNet-50 teaser further down, and there is no paper number to compare with.
+   ProtoPNet with ResNet-18, -34, -50, -101 and -152 on BIOSCAN-1M (506 species, 5 prototypes each), the frames laid out as above. Each run is the winning trial of that trunk's ProtoPNet sweep (`.claude/docs/model-registry.md`), so its config carries the values the sweep sampled and its trunk is the classifier staged from the trunk sweep (`saved/backbones/bioscan1m_<trunk>`), not ImageNet weights: 3 warm epochs, 100 joint epochs with a push every 11th and early stopping on val balanced accuracy, 10 last-layer epochs. The accuracies are balanced accuracy in the registry and plain accuracy in the tables here.
+
+#### ResNet-18 on BIOSCAN-1M
+
+   ```
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet18_bioscan1m_best.yml
+   ```
+   ![image](saved/fig/protopnet_resnet18_bioscan1m.gif)
+
+   | split | accuracy | balanced accuracy | loss |
+   |---|---|---|---|
+   | train | 0.9971 | 0.9971 | -0.0850 |
+   | val | 0.8214 | 0.8025 | 1.1400 |
+   | test | 0.8243 | 0.8087 | 1.1457 |
+
+   Best val accuracy 0.8262 at epoch 75 (the run's last epoch is 87); total time 35 min 53 s on an RTX 5070 Ti.
 
 #### ResNet-34 on BIOSCAN-1M
 
    ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_bioscan1m_gif.yml
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_bioscan1m_best.yml
    ```
    ![image](saved/fig/protopnet_resnet34_bioscan1m.gif)
 
    | split | accuracy | balanced accuracy | loss |
    |---|---|---|---|
-   | train | 0.6558 | 0.6558 | 1.5264 |
-   | val | 0.5278 | 0.5617 | 1.9118 |
-   | test | 0.5286 | 0.5683 | 1.9203 |
+   | train | 0.9999 | 0.9999 | -0.2819 |
+   | val | 0.8488 | 0.8300 | 0.9587 |
+   | test | 0.8422 | 0.8225 | 0.9920 |
 
-   Best val accuracy 0.5278 at epoch 26 (the run's last epoch is 26); total time 15 min 8 s on an RTX 5070 Ti.
+   Best val accuracy 0.8549 at epoch 89 (the run's last epoch is 114); total time 1 h 10 min on an RTX 5070 Ti.
 
-#### VGG16-BN on BIOSCAN-1M
+#### ResNet-50 on BIOSCAN-1M
 
    ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_bioscan1m_gif.yml
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet50_bioscan1m_best.yml
    ```
-   ![image](saved/fig/protopnet_vgg16_bn_bioscan1m.gif)
+   ![image](saved/fig/protopnet_resnet50_bioscan1m.gif)
 
    | split | accuracy | balanced accuracy | loss |
    |---|---|---|---|
-   | train | 0.5814 | 0.5814 | 1.7810 |
-   | val | 0.4462 | 0.4798 | 2.1604 |
-   | test | 0.4449 | 0.4857 | 2.1608 |
+   | train | 1.0000 | 1.0000 | -0.2867 |
+   | val | 0.8780 | 0.8540 | 1.0178 |
+   | test | 0.8724 | 0.8455 | 1.0869 |
 
-   Best val accuracy 0.4462 at epoch 26 (the run's last epoch is 26); total time 56 min 3 s on an RTX 5070 Ti.
-
-#### VGG19-BN on BIOSCAN-1M
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_vgg19_bn_bioscan1m_gif.yml
-   ```
-   ![image](saved/fig/protopnet_vgg19_bn_bioscan1m.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.5832 | 0.5831 | 1.7586 |
-   | val | 0.4653 | 0.4992 | 2.1216 |
-   | test | 0.4657 | 0.5030 | 2.1287 |
-
-   Best val accuracy 0.4948 at epoch 25 (the run's last epoch is 26); total time 1 h 5 min on an RTX 5070 Ti.
-
-#### DenseNet-121 on BIOSCAN-1M
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_densenet121_bioscan1m_gif.yml
-   ```
-   ![image](saved/fig/protopnet_densenet121_bioscan1m.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.7601 | 0.7601 | 1.2568 |
-   | val | 0.5950 | 0.6287 | 1.7734 |
-   | test | 0.5866 | 0.6307 | 1.7872 |
-
-   Best val accuracy 0.6089 at epoch 25 (the run's last epoch is 26); total time 31 min 31 s on an RTX 5070 Ti.
-
-#### ResNet-152 on BIOSCAN-1M
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_resnet152_bioscan1m_gif.yml
-   ```
-   ![image](saved/fig/protopnet_resnet152_bioscan1m.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.4397 | 0.4397 | 2.1635 |
-   | val | 0.3448 | 0.3800 | 2.4405 |
-   | test | 0.3461 | 0.3829 | 2.4595 |
-
-   Best val accuracy 0.3721 at epoch 25 (the run's last epoch is 26); total time 1 h 0 min on an RTX 5070 Ti.
-
-#### DenseNet-161 on BIOSCAN-1M
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_densenet161_bioscan1m_gif.yml
-   ```
-   ![image](saved/fig/protopnet_densenet161_bioscan1m.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.7223 | 0.7222 | 1.5733 |
-   | val | 0.5523 | 0.6124 | 2.0831 |
-   | test | 0.5478 | 0.6062 | 2.1023 |
-
-   Best val accuracy 0.5705 at epoch 20 (the run's last epoch is 26); total time 1 h 8 min on an RTX 5070 Ti.
+   Best val accuracy 0.8794 at epoch 82 (the run's last epoch is 114); total time 2 h 15 min on an RTX 5070 Ti.
 
 ### ProtoPNet on Canadian invertebrates
 
-   The same six backbones on Canadian invertebrates (494 species, 5 prototypes each), on the same short ImageNet-initialised schedule as BIOSCAN-1M above.
+   The same five ResNets on Canadian invertebrates (494 species, 5 prototypes each), each the winning trial of its ProtoPNet sweep on staged trunks, as for BIOSCAN-1M above.
 
-#### ResNet-34 on Canadian invertebrates
+#### ResNet-101 on Canadian invertebrates
 
    ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_resnet34_caninv_gif.yml
+   python main.py --cfg setup/cfg/protopnet/protopnet_resnet101_caninv_best.yml
    ```
-   ![image](saved/fig/protopnet_resnet34_caninv.gif)
+   ![image](saved/fig/protopnet_resnet101_caninv.gif)
 
    | split | accuracy | balanced accuracy | loss |
    |---|---|---|---|
-   | train | 0.5019 | 0.5020 | 2.1149 |
-   | val | 0.3739 | 0.4002 | 2.6676 |
-   | test | 0.3746 | 0.4025 | 2.6470 |
+   | train | 1.0000 | 1.0000 | -0.2205 |
+   | val | 0.8283 | 0.8295 | 1.3043 |
+   | test | 0.8232 | 0.8275 | 1.3504 |
 
-   Best val accuracy 0.3765 at epoch 25 (the run's last epoch is 26); total time 9 min 17 s on an RTX 5070 Ti.
-
-#### VGG16-BN on Canadian invertebrates
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_vgg16_bn_caninv_gif.yml
-   ```
-   ![image](saved/fig/protopnet_vgg16_bn_caninv.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.4267 | 0.4266 | 2.4626 |
-   | val | 0.3178 | 0.3453 | 2.9317 |
-   | test | 0.3248 | 0.3480 | 2.9126 |
-
-   Best val accuracy 0.3179 at epoch 23 (the run's last epoch is 26); total time 34 min 11 s on an RTX 5070 Ti.
-
-#### VGG19-BN on Canadian invertebrates
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_vgg19_bn_caninv_gif.yml
-   ```
-   ![image](saved/fig/protopnet_vgg19_bn_caninv.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.3987 | 0.3988 | 2.5682 |
-   | val | 0.3150 | 0.3341 | 2.9744 |
-   | test | 0.3072 | 0.3262 | 2.9658 |
-
-   Best val accuracy 0.3150 at epoch 26 (the run's last epoch is 26); total time 39 min 43 s on an RTX 5070 Ti.
-
-#### DenseNet-121 on Canadian invertebrates
-
-   ```
-   python main.py --cfg setup/cfg/protopnet/protopnet_densenet121_caninv_gif.yml
-   ```
-   ![image](saved/fig/protopnet_densenet121_caninv.gif)
-
-   | split | accuracy | balanced accuracy | loss |
-   |---|---|---|---|
-   | train | 0.6893 | 0.6892 | 1.4365 |
-   | val | 0.5196 | 0.5468 | 2.0999 |
-   | test | 0.5169 | 0.5435 | 2.0807 |
-
-   Best val accuracy 0.5196 at epoch 26 (the run's last epoch is 26); total time 19 min 18 s on an RTX 5070 Ti.
+   Best val accuracy 0.8283 at epoch 114 (the run's last epoch is 114); total time 0 min 0 s on an RTX 5070 Ti.
 
 ### ProtoPNet (ResNet-50)
 

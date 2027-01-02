@@ -9,12 +9,15 @@ import json
 import os
 import re
 
-BACKBONES = [("resnet34", "ResNet-34"), ("vgg16_bn", "VGG16-BN"), ("vgg19_bn", "VGG19-BN"),
-             ("densenet121", "DenseNet-121"), ("resnet152", "ResNet-152"), ("densenet161", "DenseNet-161")]
+LABELS = {"resnet18": "ResNet-18", "resnet34": "ResNet-34", "resnet50": "ResNet-50", "resnet101": "ResNet-101", "resnet152": "ResNet-152",
+          "vgg16_bn": "VGG16-BN", "vgg19_bn": "VGG19-BN", "densenet121": "DenseNet-121", "densenet161": "DenseNet-161"}
+CUB = ["resnet34", "vgg16_bn", "vgg19_bn", "densenet121", "resnet152", "densenet161"]
+RESNETS = ["resnet18", "resnet34", "resnet50", "resnet101", "resnet152"]
 PAPER = {"vgg16_bn": 76.1, "vgg19_bn": 78.0, "resnet34": 79.2, "resnet152": 78.0, "densenet121": 80.2, "densenet161": 80.1}
-DATASETS = [("cub200", "CUB-200", "pp_{b}_cub", "setup/cfg/protopnet/protopnet_{b}_cub200.yml"),
-            ("bioscan1m", "BIOSCAN-1M", "pp_{b}_bioscan1m", "setup/cfg/protopnet/protopnet_{b}_bioscan1m_gif.yml"),
-            ("caninv", "Canadian invertebrates", "pp_{b}_caninv", "setup/cfg/protopnet/protopnet_{b}_caninv_gif.yml")]
+# (key, title, run dir, config, backbones)
+DATASETS = [("cub200", "CUB-200", "pp_{b}_cub", "setup/cfg/protopnet/protopnet_{b}_cub200.yml", CUB),
+            ("bioscan1m", "BIOSCAN-1M", "pp_best_{b}_bioscan1m", "setup/cfg/protopnet/protopnet_{b}_bioscan1m_best.yml", RESNETS),
+            ("caninv", "Canadian invertebrates", "pp_best_{b}_caninv", "setup/cfg/protopnet/protopnet_{b}_caninv_best.yml", RESNETS)]
 
 
 def epochs(run):
@@ -47,15 +50,16 @@ INTRO = {
 
    Each gif is `explain_grid.png` over the epochs (thinned to 40 frames by `scripts/make_gif.py`): twelve val images spread evenly over the val set, the same twelve every frame, three per row. Every sample sits on a tile that is green when the prediction is right and red when wrong, and holds three panels: the image under its prediction, the image under the activation of the prototype that supports the prediction most (similarity x last-layer weight; "this"), and the training image that prototype was projected onto, boxed at the region that defines it ("looks like that"). Before the first push the last panel is the nearest image of a fixed 4000-image subset of train rather than a projection. The tables are the run's last epoch, the loss is the total training objective per sample, and the times were measured on an RTX 5070 Ti.
 """,
-  "bioscan1m": """   The same six backbones on BIOSCAN-1M (506 species, 5 prototypes each), with the frames laid out as above. These are gif runs, not the staged models of the sweeps: the trunks start from ImageNet weights rather than a classifier trained on BIOSCAN, and the schedule is short (3 warm, 20 joint, 3 last-layer epochs, push at joint epoch 10), so their accuracy is far below the ResNet-50 teaser further down, and there is no paper number to compare with.
+  "bioscan1m": """   ProtoPNet with ResNet-18, -34, -50, -101 and -152 on BIOSCAN-1M (506 species, 5 prototypes each), the frames laid out as above. Each run is the winning trial of that trunk's ProtoPNet sweep (`.claude/docs/model-registry.md`), so its config carries the values the sweep sampled and its trunk is the classifier staged from the trunk sweep (`saved/backbones/bioscan1m_<trunk>`), not ImageNet weights: 3 warm epochs, 100 joint epochs with a push every 11th and early stopping on val balanced accuracy, 10 last-layer epochs. The accuracies are balanced accuracy in the registry and plain accuracy in the tables here.
 """,
-  "caninv": """   The same six backbones on Canadian invertebrates (494 species, 5 prototypes each), on the same short ImageNet-initialised schedule as BIOSCAN-1M above.
+  "caninv": """   The same five ResNets on Canadian invertebrates (494 species, 5 prototypes each), each the winning trial of its ProtoPNet sweep on staged trunks, as for BIOSCAN-1M above.
 """}
 
 
-for key, title, run_fmt, cfg_fmt in DATASETS:
+for key, title, run_fmt, cfg_fmt, backbones in DATASETS:
   rows = []
-  for b, label in BACKBONES:
+  for b in backbones:
+    label = LABELS[b]
     run = os.path.join("saved", run_fmt.format(b=b))
     if not os.path.isdir(run) or (s := summary(run)) is None:
       continue
