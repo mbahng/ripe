@@ -41,6 +41,8 @@ scontrol show job <id> | tr ' ' '\n' | grep -E 'TimeLimit|EndTime'   # what's le
 
 ## Measuring
 
+- **For a dataset this repo has swept, start from the winning trial's `cfg.yml`, not a config you write, and compare the first finished run with the registry before queueing the rest.** `model-registry.md` lists every ProtoPNet trial's sweep id and score; twelve gif runs on BIOSCAN-1M and Canadian invertebrates built from hand-written configs (ImageNet trunks, 26 epochs) scored 35-59% where the winning trials score 80%+. The trial configs are on dcc at `~/xt/ripe/saved/sweep-<id>/<trial>/cfg.yml`, and they name staged trunks under `saved/backbones/`, which have to be copied alongside.
+
 ### Two instruments, and they differ by up to 5 GB
 
 "Peak memory" names two different quantities here, and the figures already recorded in this file are the *smaller* one:
